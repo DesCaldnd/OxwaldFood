@@ -1,0 +1,23 @@
+# Build outputs & local artifacts
+bin/
+dist/
+*.apk
+*.aab
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+
+# Signing secrets (never commit)
+mobile/android/key.properties
+**/secret*.yaml
+*.jks
+*.keystore
+
+# Flutter / Dart
+mobile/.dart_tool/
+mobile/build/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
+mobile/android/.gradle/
+mobile/android/local.properties

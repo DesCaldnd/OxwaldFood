@@ -1,0 +1,435 @@
+syntax = "proto3";
+
+package oxwaldfood.v1;
+
+option go_package = "github.com/oxwald/oxwaldfood/server/gen/oxwaldfood/v1;oxwaldfoodv1";
+
+// ============================================================================
+// Enums
+// ============================================================================
+
+enum StorageZone {
+  STORAGE_ZONE_UNSPECIFIED = 0;
+  STORAGE_ZONE_FRIDGE = 1;
+  STORAGE_ZONE_FREEZER = 2;
+  STORAGE_ZONE_PANTRY = 3;
+}
+
+enum ExpiryPolicy {
+  EXPIRY_POLICY_UNSPECIFIED = 0;
+  EXPIRY_POLICY_AUTO_BY_CATEGORY = 1;
+  EXPIRY_POLICY_PACKAGE_DATE = 2;
+}
+
+enum FreezePolicy {
+  FREEZE_POLICY_UNSPECIFIED = 0;
+  FREEZE_POLICY_ALLOWED = 1;
+  FREEZE_POLICY_WARN_QUALITY = 2;
+  FREEZE_POLICY_FORBIDDEN = 3;
+}
+
+enum UnitStatus {
+  UNIT_STATUS_UNSPECIFIED = 0;
+  UNIT_STATUS_IN_STOCK = 1;
+  UNIT_STATUS_CONSUMED = 2;
+  UNIT_STATUS_DISCARDED = 3;
+}
+
+enum ScanCodeType {
+  SCAN_CODE_TYPE_UNSPECIFIED = 0;
+  SCAN_CODE_TYPE_EAN = 1;
+  SCAN_CODE_TYPE_CHESTNY_ZNAK = 2;
+  SCAN_CODE_TYPE_WEIGHTED_STORE = 3;
+}
+
+// ============================================================================
+// Auth Service (Single-Owner, No Public Registration)
+// ============================================================================
+
+service AuthService {
+  rpc LoginWithPassword(LoginWithPasswordRequest) returns (AuthTokenResponse);
+  rpc CreatePairingCode(CreatePairingCodeRequest) returns (CreatePairingCodeResponse);
+  rpc PairDevice(PairDeviceRequest) returns (AuthTokenResponse);
+  rpc RefreshToken(RefreshTokenRequest) returns (AuthTokenResponse);
+  rpc ListDevices(ListDevicesRequest) returns (ListDevicesResponse);
+  rpc RevokeDevice(RevokeDeviceRequest) returns (EmptyResponse);
+}
+
+message EmptyResponse {}
+
+message LoginWithPasswordRequest {
+  string password = 1;
+  string device_name = 2;
+}
+
+message CreatePairingCodeRequest {}
+
+message CreatePairingCodeResponse {
+  string pairing_code = 1;
+  int64 expires_at_unix = 2;
+}
+
+message PairDeviceRequest {
+  string pairing_code = 1;
+  string device_name = 2;
+}
+
+message RefreshTokenRequest {
+  string refresh_token = 1;
+}
+
+message AuthTokenResponse {
+  string access_token = 1;
+  string refresh_token = 2;
+  int64 access_expires_at_unix = 3;
+  string device_id = 4;
+}
+
+message DeviceInfo {
+  string id = 1;
+  string name = 2;
+  int64 created_at_unix = 3;
+  int64 last_seen_at_unix = 4;
+  bool is_current = 5;
+}
+
+message ListDevicesRequest {}
+
+message ListDevicesResponse {
+  repeated DeviceInfo devices = 1;
+}
+
+message RevokeDeviceRequest {
+  string device_id = 1;
+}
+
+// ============================================================================
+// Catalog & Scanner Service
+// ============================================================================
+
+service CatalogService {
+  rpc ResolveScan(ResolveScanRequest) returns (ResolveScanResponse);
+  rpc BindWeightedCode(BindWeightedCodeRequest) returns (CatalogProduct);
+  rpc SearchCatalog(SearchCatalogRequest) returns (SearchCatalogResponse);
+  rpc UpsertCatalogProduct(UpsertCatalogProductRequest) returns (CatalogProduct);
+  rpc ListCategories(ListCategoriesRequest) returns (ListCategoriesResponse);
+}
+
+message Category {
+  string id = 1;
+  string slug = 2;
+  string title_ru = 3;
+  bool requires_chestny_znak = 4;
+  ExpiryPolicy expiry_policy = 5;
+  FreezePolicy freeze_policy = 6;
+  string freeze_note_ru = 7;
+  int32 shelf_days_fridge = 8;
+  int32 shelf_days_pantry = 9;
+  int32 shelf_days_freezer = 10;
+  int32 after_open_hours = 11;
+  string icon_key = 12;
+  StorageZone default_zone = 13;
+}
+
+message CatalogProduct {
+  string id = 1;
+  string gtin = 2;
+  bool is_weighted = 3;
+  string title = 4;
+  string variety = 5;
+  string brand = 6;
+  string category_id = 7;
+  string category_title_ru = 8;
+  string image_url = 9;
+  double kcal_100g = 10;
+  double proteins_100g = 11;
+  double fats_100g = 12;
+  double carbs_100g = 13;
+  string nutriscore = 14;
+  bool requires_chestny_znak = 15;
+  ExpiryPolicy expiry_policy = 16;
+  FreezePolicy freeze_policy = 17;
+  string freeze_note_ru = 18;
+  int32 shelf_days_fridge = 19;
+  int32 shelf_days_pantry = 20;
+  int32 shelf_days_freezer = 21;
+  int32 after_open_hours = 22;
+  string icon_key = 23;
+  StorageZone default_zone = 24;
+  string source = 25;
+}
+
+message ResolveScanRequest {
+  string raw_code = 1;
+  ScanCodeType code_type_hint = 2;
+  string expected_gtin = 3; // set when scanning Chestny Znak after EAN-13
+}
+
+message ResolveScanResponse {
+  ScanCodeType detected_type = 1;
+  bool found_in_catalog = 2;
+  CatalogProduct product = 3;
+
+  // Chestny Znak control
+  bool needs_chestny_znak = 4;
+  bool chestny_znak_verified = 5;
+  string extracted_gtin = 6;
+  string serial_code = 7;
+  int32 weight_grams = 8;
+  string weighted_plu_prefix = 9;
+
+  // Expiry calculation
+  bool needs_manual_expiry = 10;
+  int64 suggested_expires_at_unix = 11;
+  string expiry_source = 12; // "CHESTNY_ZNAK_GS1", "CHESTNY_ZNAK_API", "AUTO_CATEGORY", "MANUAL_REQUIRED"
+  StorageZone suggested_zone = 13;
+  string warning_message = 14;
+}
+
+message BindWeightedCodeRequest {
+  string plu_prefix = 1;
+  string product_id = 2;
+  string store_hint = 3;
+}
+
+message SearchCatalogRequest {
+  string query = 1;
+  bool weighted_only = 2;
+  int32 limit = 3;
+}
+
+message SearchCatalogResponse {
+  repeated CatalogProduct products = 1;
+}
+
+message UpsertCatalogProductRequest {
+  string gtin = 1;
+  bool is_weighted = 2;
+  string title = 3;
+  string variety = 4;
+  string brand = 5;
+  string category_id = 6;
+  int32 custom_after_open_hours = 7;
+  double kcal_100g = 8;
+  double proteins_100g = 9;
+  double fats_100g = 10;
+  double carbs_100g = 11;
+}
+
+message ListCategoriesRequest {}
+
+message ListCategoriesResponse {
+  repeated Category categories = 1;
+}
+
+// ============================================================================
+// Inventory Service (Zones, FEFO Stacking, Freeze Check, Offline Sync)
+// ============================================================================
+
+service InventoryService {
+  rpc AddUnits(AddUnitsRequest) returns (AddUnitsResponse);
+  rpc ListUnits(ListUnitsRequest) returns (ListUnitsResponse);
+  rpc OpenUnit(OpenUnitRequest) returns (InventoryUnit);
+  rpc UnopenUnit(UnopenUnitRequest) returns (InventoryUnit);
+  rpc CompleteUnit(CompleteUnitRequest) returns (InventoryUnit);
+  rpc RestoreUnit(RestoreUnitRequest) returns (InventoryUnit);
+  rpc MoveToZone(MoveToZoneRequest) returns (MoveToZoneResponse);
+  rpc UpdateUnit(UpdateUnitRequest) returns (InventoryUnit);
+  rpc SyncSnapshot(SyncSnapshotRequest) returns (SyncSnapshotResponse);
+}
+
+message InventoryUnit {
+  string id = 1;
+  string product_id = 2;
+  CatalogProduct product = 3;
+  StorageZone storage_zone = 4;
+  int32 weight_grams = 5;
+  string quantity_label = 6;
+  string serial_code = 7;
+  bool has_chestny_znak = 8;
+  int64 added_at_unix = 9;
+  int64 sealed_expires_at_unix = 10;
+  bool is_opened = 11;
+  int64 opened_at_unix = 12;
+  int32 after_open_hours = 13;
+  int64 effective_expires_at_unix = 14;
+  UnitStatus status = 15;
+  int64 closed_at_unix = 16;
+  int64 updated_at_unix = 17;
+}
+
+message AddUnitInput {
+  string client_unit_id = 1;
+  string product_id = 2;
+  StorageZone storage_zone = 3;
+  int32 weight_grams = 4;
+  string quantity_label = 5;
+  string serial_code = 6;
+  bool has_chestny_znak = 7;
+  int64 sealed_expires_at_unix = 8;
+  int32 after_open_hours = 9;
+}
+
+message AddUnitsRequest {
+  repeated AddUnitInput units = 1;
+}
+
+message AddUnitsResponse {
+  repeated InventoryUnit units = 1;
+}
+
+message ListUnitsRequest {
+  StorageZone zone_filter = 1;
+  bool include_closed = 2;
+}
+
+message ListUnitsResponse {
+  repeated InventoryUnit units = 1;
+  int64 server_time_unix = 2;
+}
+
+message OpenUnitRequest {
+  string unit_id = 1;           // optional: specific unit
+  string product_id = 2;        // optional: FEFO lookup in group
+  StorageZone storage_zone = 3; // optional: FEFO lookup in group
+  int32 override_after_open_hours = 4;
+}
+
+message UnopenUnitRequest {
+  string unit_id = 1;
+}
+
+message CompleteUnitRequest {
+  string unit_id = 1;           // optional: specific unit
+  string product_id = 2;        // optional: FEFO lookup (opened first, then earliest expiry)
+  StorageZone storage_zone = 3; // optional: FEFO lookup
+  UnitStatus target_status = 4; // CONSUMED or DISCARDED
+}
+
+message RestoreUnitRequest {
+  string unit_id = 1;
+}
+
+message MoveToZoneRequest {
+  string unit_id = 1;
+  string product_id = 2;        // optional FEFO if unit_id empty
+  StorageZone from_zone = 3;
+  StorageZone target_zone = 4;
+  bool force_freeze = 5;        // confirms WARN_QUALITY freeze
+}
+
+message MoveToZoneResponse {
+  bool moved = 1;
+  FreezePolicy freeze_policy = 2;
+  string warning_message = 3;
+  InventoryUnit unit = 4;
+}
+
+message UpdateUnitRequest {
+  string unit_id = 1;
+  int64 sealed_expires_at_unix = 2;
+  string quantity_label = 3;
+}
+
+message SyncSnapshotRequest {
+  int64 since_unix = 1;
+}
+
+message SyncSnapshotResponse {
+  repeated InventoryUnit units = 1;
+  repeated CatalogProduct catalog_products = 2;
+  repeated Category categories = 3;
+  repeated ShoppingList shopping_lists = 4;
+  int64 server_time_unix = 5;
+}
+
+// ============================================================================
+// Shopping List Service (Checkboxes, Recurring Push Reminders, Web Sharing)
+// ============================================================================
+
+service ShoppingService {
+  rpc ListShoppingLists(ListShoppingListsRequest) returns (ListShoppingListsResponse);
+  rpc UpsertShoppingList(UpsertShoppingListRequest) returns (ShoppingList);
+  rpc DeleteShoppingList(DeleteShoppingListRequest) returns (EmptyResponse);
+  rpc UpsertShoppingItem(UpsertShoppingItemRequest) returns (ShoppingListItem);
+  rpc ToggleShoppingItem(ToggleShoppingItemRequest) returns (ShoppingListItem);
+  rpc DeleteShoppingItem(DeleteShoppingItemRequest) returns (EmptyResponse);
+  rpc UncheckAllItems(UncheckAllItemsRequest) returns (ShoppingList);
+  rpc EnableShareLink(EnableShareLinkRequest) returns (ShareLinkResponse);
+  rpc RevokeShareLink(RevokeShareLinkRequest) returns (EmptyResponse);
+}
+
+message ShoppingListItem {
+  string id = 1;
+  string list_id = 2;
+  string title = 3;
+  string quantity_label = 4;
+  bool is_checked = 5;
+  int32 sort_order = 6;
+  int64 updated_at_unix = 7;
+}
+
+message ShoppingList {
+  string id = 1;
+  string title = 2;
+  string share_token = 3;
+  string share_url = 4;
+  bool share_editable = 5;
+  int32 reminder_days_mask = 6; // bitmask: bit 0=Mon ... bit 6=Sun (64 = Sunday)
+  string reminder_time = 7;     // "HH:MM", e.g. "11:00"
+  repeated ShoppingListItem items = 8;
+  int64 updated_at_unix = 9;
+}
+
+message ListShoppingListsRequest {}
+
+message ListShoppingListsResponse {
+  repeated ShoppingList lists = 1;
+}
+
+message UpsertShoppingListRequest {
+  string id = 1;
+  string title = 2;
+  int32 reminder_days_mask = 3;
+  string reminder_time = 4;
+}
+
+message DeleteShoppingListRequest {
+  string id = 1;
+}
+
+message UpsertShoppingItemRequest {
+  string id = 1;
+  string list_id = 2;
+  string title = 3;
+  string quantity_label = 4;
+}
+
+message ToggleShoppingItemRequest {
+  string item_id = 1;
+  bool is_checked = 2;
+}
+
+message DeleteShoppingItemRequest {
+  string item_id = 1;
+}
+
+message UncheckAllItemsRequest {
+  string list_id = 1;
+}
+
+message EnableShareLinkRequest {
+  string list_id = 1;
+  bool editable = 2;
+  bool regenerate = 3;
+}
+
+message ShareLinkResponse {
+  string share_token = 1;
+  string share_url = 2;
+  bool editable = 3;
+}
+
+message RevokeShareLinkRequest {
+  string list_id = 1;
+}
