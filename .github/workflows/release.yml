@@ -40,7 +40,7 @@ jobs:
           github.ref == 'refs/heads/main' &&
           github.actor == 'DesCaldnd' &&
           github.triggering_actor == 'DesCaldnd' }}
-    runs-on: oxwald-k3s
+    runs-on: oxwaldfood-public-k3s
     environment: android-release
     timeout-minutes: 75
     defaults:
