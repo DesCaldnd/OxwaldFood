@@ -30,6 +30,7 @@ jobs:
         working-directory: server
     steps:
       - name: Confirm isolated owner runner
+        working-directory: .
         run: |
           test "$RUNNER_OS" = Linux
           test "$RUNNER_ENVIRONMENT" = self-hosted
