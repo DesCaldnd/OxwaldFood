@@ -12,7 +12,7 @@
 - `server/` — Go + gRPC + HTTP + PostgreSQL 17 сервер (`h2c` на одном порту `:8080`)
 - `mobile/` — Android-приложение на Flutter (Material 3, оффлайн SQLite, ML Kit Barcode & CPU Date OCR)
 - `deploy/k3s/oxwaldfood.yaml` — манифесты Kubernetes (k3s: PostgreSQL 17 + OxwaldFood + Traefik Ingress `https://oxwald.ru/food`)
-- `dist/OxwaldFood-release.apk` — подписанный release APK (ключ подписи хранится вне репозитория в `~/.android/keystores/`)
+- `dist/OxwaldFood-android.apk` — подписанный release APK (ключ подписи хранится вне репозитория в `~/.android/keystores/`)
 
 ## Основные возможности
 
@@ -32,13 +32,23 @@ cd ~/OxwaldFood/server && go test -race -v ./...
 cd ~/OxwaldFood/mobile && /opt/flutter/bin/flutter analyze && /opt/flutter/bin/flutter test
 ```
 
-## Деплой и управление в k3s
+## Аутентификация
+
+OxwaldFood не имеет отдельного мастер-пароля или собственного JWT secret. Приложение использует OxwaldPass OAuth 2.0 с PKCE/Device Authorization Grant, client ID `oxwald.food` и scopes `openid profile email`. Сервер проверяет OxwaldPass JWT через публичный JWKS и запрашивает состав групп через `GroupsService`. Настройки клиента описаны в [mobile/README.md](mobile/README.md).
+
+## CI и выпуск
+
+Owner-only self-hosted quality checks и release для публичной ветки `main`, Ed25519 sidecar, GitHub Releases и регистрация в OxwaldPass описаны в [docs/release.md](docs/release.md). Release secrets находятся в GitHub Environment `android-release`; отдельный CI-репозиторий не используется. Локальные проверки release-инструментов без секретов и сети: `bash scripts/test_release_tools.sh`.
+
+## Деплой в k3s
+
+Манифест требует `DATABASE_URL`, `PASS_GRPC_ADDR` и использует публичный `PASS_JWKS_URL`; старые `OWNER_PASSWORD` и `JWT_SECRET` не нужны. Секреты создаются и изменяются только владельцем вне Git; команды чтения паролей в документации намеренно отсутствуют.
 
 ```bash
-# Пересборка статического бинарника и рестарт пода
 cd ~/OxwaldFood/server && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ~/OxwaldFood/bin/oxwaldfood-server ./cmd/server
 KUBECONFIG=~/.kube/config kubectl -n oxwaldfood rollout restart deployment/oxwaldfood
-
-# Посмотреть мастер-пароль владельца из k8s Secret
-KUBECONFIG=~/.kube/config kubectl -n oxwaldfood get secret oxwaldfood-secrets -o jsonpath='{.data.owner-password}' | base64 -d; echo
 ```
+
+## Сторонние компоненты
+
+OxwaldFood лицензирован владельцем под [Apache-2.0](LICENSE) — только сам Food. Происхождение vendored protobuf stubs и Roboto описано в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); эта лицензия не назначается OxwaldApi/OxwaldDesign и не изменяет их upstream.

@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:oxwald_design/oxwald_design.dart' as design;
+import 'package:qr_flutter/qr_flutter.dart';
 
 import 'package:oxwaldfood/core/theme/oxwald_theme.dart';
 import 'package:oxwaldfood/data/repository/food_repository.dart';
+import 'package:oxwaldfood/ecosystem/food_account.dart';
 
 class AuthScreen extends StatefulWidget {
   final FoodRepository repo;
@@ -13,395 +17,399 @@ class AuthScreen extends StatefulWidget {
   State<AuthScreen> createState() => _AuthScreenState();
 }
 
-class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
+class _AuthScreenState extends State<AuthScreen> {
+  final _identifierController = TextEditingController();
   final _passwordController = TextEditingController();
-  final _deviceNameController = TextEditingController(text: 'Мой Android');
-  final _pairingCodeController = TextEditingController();
-  late final TextEditingController _hostController;
-  late final TextEditingController _portController;
-
-  bool _useTls = true;
-  bool _obscurePassword = true;
-  bool _loading = false;
-  bool _showQrScanner = false;
-  String? _error;
+  final _totpController = TextEditingController();
+  String? _validationError;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
-    _hostController = TextEditingController(text: widget.repo.grpc.host);
-    _portController = TextEditingController(text: widget.repo.grpc.port.toString());
-    _useTls = widget.repo.grpc.useTls;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.repo.account.canOfferSavedCredential) {
+        unawaited(widget.repo.account.tryAvailableCredential());
+      }
+    });
   }
 
   @override
   void dispose() {
-    _tabController.dispose();
+    _identifierController.dispose();
     _passwordController.dispose();
-    _deviceNameController.dispose();
-    _pairingCodeController.dispose();
-    _hostController.dispose();
-    _portController.dispose();
+    _totpController.dispose();
     super.dispose();
   }
 
-  Future<void> _saveServerIfChanged() async {
-    final host = _hostController.text.trim();
-    final port = int.tryParse(_portController.text.trim()) ?? 443;
-    if (host != widget.repo.grpc.host ||
-        port != widget.repo.grpc.port ||
-        _useTls != widget.repo.grpc.useTls) {
-      await widget.repo.updateServerConfig(host: host, port: port, useTls: _useTls);
+  void _clearValidation([String? _]) {
+    if (_validationError != null) {
+      setState(() => _validationError = null);
     }
   }
 
-  Future<void> _loginWithPassword() async {
-    final pwd = _passwordController.text;
-    if (pwd.isEmpty) {
-      setState(() => _error = 'Введите мастер-пароль');
-      return;
-    }
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      await _saveServerIfChanged();
-      await widget.repo.loginWithPassword(
-        pwd,
-        deviceName: _deviceNameController.text.trim().isEmpty
-            ? 'Android'
-            : _deviceNameController.text.trim(),
-      );
-    } catch (e) {
-      setState(() => _error = 'Не удалось войти: $e');
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
+  void _cancel() {
+    _passwordController.clear();
+    _totpController.clear();
+    _clearValidation();
+    widget.repo.cancelSignIn();
   }
 
-  Future<void> _pairWithCode([String? scannedCode]) async {
-    final raw = (scannedCode ?? _pairingCodeController.text).trim();
-    if (raw.isEmpty) {
-      setState(() => _error = 'Введите или отсканируйте код привязки');
+  Future<void> _submitPassword() async {
+    final account = widget.repo.account;
+    if (account.busy) return;
+    final identifier = _identifierController.text.trim();
+    final password = _passwordController.text;
+    final totp = _totpController.text.replaceAll(RegExp(r'\s+'), '');
+    if (identifier.isEmpty || password.isEmpty) {
+      setState(() => _validationError = 'Введите логин или email и пароль');
       return;
     }
-    // Support either raw pairing code or URI oxwaldfood://pair?code=XXXX
-    String code = raw;
-    if (raw.startsWith('oxwaldfood://')) {
-      final uri = Uri.tryParse(raw);
-      code = uri?.queryParameters['code'] ?? raw;
-      final hostParam = uri?.queryParameters['host'];
-      if (hostParam != null && hostParam.isNotEmpty) {
-        _hostController.text = hostParam;
-      }
+    if (account.needsTotp && !RegExp(r'^\d{6}$').hasMatch(totp)) {
+      setState(() => _validationError = 'Введите шестизначный код');
+      return;
     }
+    _clearValidation();
+    FocusScope.of(context).unfocus();
+    await widget.repo.signInWithPassword(
+      identifier,
+      password,
+      totp: account.needsTotp ? totp : null,
+    );
+    if (!mounted) return;
+    _totpController.clear();
+    if (!account.needsTotp) _passwordController.clear();
+  }
 
-    setState(() {
-      _loading = true;
-      _error = null;
-      _showQrScanner = false;
-    });
-    try {
-      await _saveServerIfChanged();
-      await widget.repo.pairWithCode(
-        code,
-        deviceName: _deviceNameController.text.trim().isEmpty
-            ? 'Android'
-            : _deviceNameController.text.trim(),
-      );
-    } catch (e) {
-      setState(() => _error = 'Ошибка привязки устройства: $e');
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
+  Future<void> _submitPasskey() async {
+    if (widget.repo.account.busy) return;
+    _clearValidation();
+    FocusScope.of(context).unfocus();
+    final identifier = _identifierController.text.trim();
+    await widget.repo.signInWithPasskey(
+      identifier: identifier.isEmpty ? null : identifier,
+    );
+  }
+
+  Future<void> _submitBroker({bool qrOnly = false}) async {
+    if (widget.repo.account.busy) return;
+    _clearValidation();
+    FocusScope.of(context).unfocus();
+    await widget.repo.signIn(qrOnly: qrOnly);
+  }
+
+  Widget _passwordForm(FoodAccount account) {
+    final needsTotp = account.needsTotp;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (needsTotp)
+          TextField(
+            key: const Key('auth-totp-field'),
+            controller: _totpController,
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.go,
+            autofocus: true,
+            enabled: !account.busy,
+            maxLength: 6,
+            onChanged: _clearValidation,
+            onSubmitted: (_) => unawaited(_submitPassword()),
+            decoration: const InputDecoration(
+              labelText: 'Код двухфакторной защиты',
+              hintText: '6 цифр',
+              counterText: '',
+              prefixIcon: Icon(Icons.pin_outlined),
+            ),
+          )
+        else ...[
+          TextField(
+            key: const Key('auth-identifier-field'),
+            controller: _identifierController,
+            keyboardType: TextInputType.emailAddress,
+            textInputAction: TextInputAction.next,
+            enabled: !account.busy,
+            onChanged: _clearValidation,
+            decoration: const InputDecoration(
+              labelText: 'Логин или email',
+              prefixIcon: Icon(Icons.alternate_email_rounded),
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            key: const Key('auth-password-field'),
+            controller: _passwordController,
+            obscureText: true,
+            textInputAction: TextInputAction.go,
+            enabled: !account.busy,
+            onChanged: _clearValidation,
+            onSubmitted: (_) => unawaited(_submitPassword()),
+            decoration: const InputDecoration(
+              labelText: 'Пароль',
+              prefixIcon: Icon(Icons.lock_outline_rounded),
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          key: const Key('auth-password-submit'),
+          onPressed: account.busy ? null : _submitPassword,
+          icon: const Icon(Icons.login_rounded),
+          label: Text(needsTotp ? 'Подтвердить код' : 'Войти с паролем'),
+        ),
+        if (!needsTotp) ...[
+          TextButton.icon(
+            key: const Key('auth-passkey-button'),
+            onPressed: account.busy ? null : _submitPasskey,
+            icon: const Icon(Icons.key_rounded),
+            label: const Text('Войти с ключом доступа'),
+          ),
+          TextButton.icon(
+            key: const Key('auth-qr-button'),
+            onPressed: account.busy ? null : () => _submitBroker(qrOnly: true),
+            icon: const Icon(Icons.qr_code_2_rounded),
+            label: const Text('Войти по QR-коду с другого устройства'),
+          ),
+        ],
+        if (needsTotp || account.busy)
+          TextButton(onPressed: _cancel, child: const Text('Отмена')),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(22),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Logo & Brand Header
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(24),
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          OxwaldColors.primaryViolet.withValues(alpha: 0.35),
-                          OxwaldColors.electricBlue.withValues(alpha: 0.2),
-                          OxwaldColors.surface,
-                        ],
-                      ),
-                      border: Border.all(color: OxwaldColors.borderViolet),
-                    ),
-                    child: Column(
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(18),
-                          child: Image.asset(
-                            'assets/icon/oxwaldfood_logo.png',
-                            width: 72,
-                            height: 72,
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'OxwaldFood',
-                          style: TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: -0.6,
-                            color: OxwaldColors.textPrimary,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        const Text(
-                          'Умный контроль свежести, Честный ЗНАК и списки покупок',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: OxwaldColors.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-
-                  // Tabs: Master Password / QR Pairing
-                  Container(
-                    decoration: BoxDecoration(
-                      color: OxwaldColors.surface,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: OxwaldColors.borderViolet),
-                    ),
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Container(
-                          decoration: BoxDecoration(
-                            color: OxwaldColors.background,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: TabBar(
-                            controller: _tabController,
-                            indicatorSize: TabBarIndicatorSize.tab,
-                            dividerColor: Colors.transparent,
-                            indicator: BoxDecoration(
-                              color: OxwaldColors.primaryViolet,
-                              borderRadius: BorderRadius.circular(12),
+    return OxwaldDesignScope(
+      child: design.OxwaldScaffold(
+        destinations: const [],
+        selectedIndex: 0,
+        onDestinationSelected: (_) {},
+        showBgGlow: false,
+        body: Material(
+          type: MaterialType.transparency,
+          child: SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(22),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: AnimatedBuilder(
+                    animation: widget.repo.account,
+                    builder: (context, _) {
+                      final account = widget.repo.account;
+                      final grant = account.grant;
+                      final error = _validationError ?? account.error;
+                      final passkeyStatus = switch (account.passkeyStage) {
+                        FoodPasskeyStage.requesting =>
+                          'Запрашиваем проверку ключа',
+                        FoodPasskeyStage.choosing =>
+                          'Подтвердите выбор ключа в Android',
+                        FoodPasskeyStage.confirming =>
+                          'Проверяем ответ ключа в OxwaldPass',
+                        FoodPasskeyStage.waitingForToken =>
+                          'Ключ подтверждён. Получаем сеанс',
+                        FoodPasskeyStage.openingSession =>
+                          'Открываем сеанс OxwaldPass',
+                        null => null,
+                      };
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(20),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(24),
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [
+                                  OxwaldColors.primaryViolet.withValues(
+                                    alpha: 0.35,
+                                  ),
+                                  OxwaldColors.electricBlue.withValues(
+                                    alpha: 0.2,
+                                  ),
+                                  OxwaldColors.surface,
+                                ],
+                              ),
+                              border: Border.all(
+                                color: OxwaldColors.borderViolet,
+                              ),
                             ),
-                            labelColor: Colors.white,
-                            unselectedLabelColor: OxwaldColors.textSecondary,
-                            tabs: const [
-                              Tab(text: 'Мастер-пароль'),
-                              Tab(text: 'QR-привязка'),
-                            ],
+                            child: Column(
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(18),
+                                  child: Image.asset(
+                                    'assets/icon/oxwaldfood_logo.png',
+                                    width: 72,
+                                    height: 72,
+                                    fit: BoxFit.cover,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                const Text(
+                                  'OxwaldFood',
+                                  style: TextStyle(
+                                    fontSize: 28,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: -0.6,
+                                    color: OxwaldColors.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                const Text(
+                                  'Умный контроль свежести, Честный ЗНАК и списки покупок',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: OxwaldColors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 16),
-                        TextField(
-                          controller: _deviceNameController,
-                          decoration: const InputDecoration(
-                            labelText: 'Название устройства',
-                            prefixIcon: Icon(Icons.smartphone_rounded),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        SizedBox(
-                          height: _showQrScanner ? 310 : 165,
-                          child: TabBarView(
-                            controller: _tabController,
-                            children: [
-                              // Tab 1: Password Login
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  TextField(
-                                    controller: _passwordController,
-                                    obscureText: _obscurePassword,
-                                    onSubmitted: (_) => _loginWithPassword(),
-                                    decoration: InputDecoration(
-                                      labelText: 'Мастер-пароль oxwald.ru',
-                                      prefixIcon: const Icon(Icons.lock_outline_rounded),
-                                      suffixIcon: IconButton(
-                                        icon: Icon(
-                                          _obscurePassword
-                                              ? Icons.visibility_rounded
-                                              : Icons.visibility_off_rounded,
+                          const SizedBox(height: 20),
+                          design.OxwaldCard(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (grant == null) ...[
+                                  if (account.busy) ...[
+                                    const LinearProgressIndicator(),
+                                    if (passkeyStatus != null)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 10),
+                                        child: Semantics(
+                                          liveRegion: true,
+                                          child: Text(
+                                            passkeyStatus,
+                                            textAlign: TextAlign.center,
+                                          ),
                                         ),
-                                        onPressed: () => setState(
-                                          () => _obscurePassword = !_obscurePassword,
+                                      ),
+                                    const SizedBox(height: 12),
+                                  ],
+                                  if (!account.needsTotp) ...[
+                                    design.OxwaldSsoButton(
+                                      key: const Key('auth-sso-button'),
+                                      label: 'Войти через OxwaldPass',
+                                      isLoading:
+                                          account.busy &&
+                                          account.passkeyStage == null,
+                                      onPressed: account.busy
+                                          ? null
+                                          : _submitBroker,
+                                    ),
+                                    const SizedBox(height: 18),
+                                    const Text(
+                                      'Или используйте другой способ',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: OxwaldColors.textSecondary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                  ],
+                                  _passwordForm(account),
+                                ] else ...[
+                                  const Text(
+                                    'Подтвердите новый вход и сверьте код',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Center(
+                                    child: Container(
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(16),
+                                      ),
+                                      child: QrImageView(
+                                        data: grant.url.toString(),
+                                        size: 176,
+                                        backgroundColor: Colors.white,
+                                        semanticsLabel:
+                                            'QR-код подтверждения входа',
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  SelectableText(
+                                    grant.userCode,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 1.5,
+                                      color: OxwaldColors.mintCyan,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    grant.url.toString(),
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: OxwaldColors.textMuted,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  OutlinedButton.icon(
+                                    key: const Key('auth-grant-cancel'),
+                                    onPressed: _cancel,
+                                    icon: const Icon(Icons.close_rounded),
+                                    label: const Text('Отмена'),
+                                  ),
+                                ],
+                                if (error != null) ...[
+                                  const SizedBox(height: 12),
+                                  Semantics(
+                                    liveRegion: true,
+                                    child: Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: OxwaldColors.roseUrgent
+                                            .withValues(alpha: 0.15),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: OxwaldColors.roseUrgent
+                                              .withValues(alpha: 0.4),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        error,
+                                        style: const TextStyle(
+                                          color: OxwaldColors.roseUrgent,
+                                          fontSize: 12,
                                         ),
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(height: 14),
-                                  FilledButton.icon(
-                                    onPressed: _loading ? null : _loginWithPassword,
-                                    icon: _loading
-                                        ? const SizedBox(
-                                            width: 18,
-                                            height: 18,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                              color: Colors.white,
-                                            ),
-                                          )
-                                        : const Icon(Icons.login_rounded),
-                                    label: const Text('Войти на сервер'),
-                                  ),
                                 ],
-                              ),
-
-                              // Tab 2: QR Pairing
-                              SingleChildScrollView(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                                  children: [
-                                    if (_showQrScanner) ...[
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(14),
-                                        child: SizedBox(
-                                          height: 185,
-                                          child: MobileScanner(
-                                            onDetect: (capture) {
-                                              final code = capture.barcodes.firstOrNull?.rawValue;
-                                              if (code != null && code.isNotEmpty) {
-                                                _pairingCodeController.text = code;
-                                                _pairWithCode(code);
-                                              }
-                                            },
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 8),
-                                      TextButton(
-                                        onPressed: () => setState(() => _showQrScanner = false),
-                                        child: const Text('Закрыть камеру'),
-                                      ),
-                                    ] else ...[
-                                      TextField(
-                                        controller: _pairingCodeController,
-                                        decoration: InputDecoration(
-                                          labelText: 'Код привязки с другого устройства',
-                                          prefixIcon: const Icon(Icons.qr_code_2_rounded),
-                                          suffixIcon: IconButton(
-                                            tooltip: 'Сканировать QR',
-                                            icon: const Icon(
-                                              Icons.qr_code_scanner_rounded,
-                                              color: OxwaldColors.mintCyan,
-                                            ),
-                                            onPressed: () => setState(() => _showQrScanner = true),
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 14),
-                                      FilledButton.icon(
-                                        onPressed: _loading ? null : () => _pairWithCode(),
-                                        icon: const Icon(Icons.link_rounded),
-                                        label: const Text('Привязать устройство'),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (_error != null) ...[
-                          const SizedBox(height: 8),
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: OxwaldColors.roseUrgent.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: OxwaldColors.roseUrgent.withValues(alpha: 0.4),
-                              ),
-                            ),
-                            child: Text(
-                              _error!,
-                              style: const TextStyle(
-                                color: OxwaldColors.roseUrgent,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // Server settings expander
-                  Card(
-                    child: ExpansionTile(
-                      shape: const Border(),
-                      leading: const Icon(Icons.dns_rounded, color: OxwaldColors.textSecondary),
-                      title: const Text(
-                        'Настройки сервера',
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                      ),
-                      subtitle: Text(
-                        '${_hostController.text}:${_portController.text} (${_useTls ? 'TLS' : 'без TLS'})',
-                        style: const TextStyle(fontSize: 12, color: OxwaldColors.textMuted),
-                      ),
-                      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                      children: [
-                        TextField(
-                          controller: _hostController,
-                          decoration: const InputDecoration(labelText: 'Хост (например oxwald.ru)'),
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _portController,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(labelText: 'Порт'),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Row(
-                              children: [
-                                const Text('TLS'),
-                                Switch(
-                                  value: _useTls,
-                                  onChanged: (v) => setState(() => _useTls = v),
-                                ),
                               ],
                             ),
-                          ],
-                        ),
-                      ],
-                    ),
+                          ),
+                          const SizedBox(height: 14),
+                          OutlinedButton.icon(
+                            onPressed: account.busy
+                                ? null
+                                : () => widget.repo.continueOffline(),
+                            icon: const Icon(
+                              Icons.offline_bolt_rounded,
+                              color: OxwaldColors.mintCyan,
+                            ),
+                            label: const Text('Продолжить локально (оффлайн)'),
+                          ),
+                        ],
+                      );
+                    },
                   ),
-
-                  const SizedBox(height: 14),
-                  OutlinedButton.icon(
-                    onPressed: _loading ? null : () => widget.repo.continueOffline(),
-                    icon: const Icon(Icons.offline_bolt_rounded, color: OxwaldColors.mintCyan),
-                    label: const Text('Продолжить локально (оффлайн)'),
-                  ),
-                ],
+                ),
               ),
             ),
           ),

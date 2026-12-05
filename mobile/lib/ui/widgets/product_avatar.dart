@@ -18,35 +18,57 @@ class ProductAvatar extends StatelessWidget {
     this.hasChestnyZnak = false,
   });
 
+  /// Offline Material icons for every key emitted by the local and server seeds.
+  static const Map<String, IconData> iconByKey = {
+    'dairy': Icons.local_drink_rounded,
+    'milk': Icons.local_drink_rounded,
+    'yogurt': Icons.icecream_rounded,
+    'cottage_cheese': Icons.egg_alt_rounded,
+    'cheese': Icons.bakery_dining_rounded,
+    'butter': Icons.breakfast_dining_rounded,
+    'bottle': Icons.local_drink_rounded,
+    'drink': Icons.water_drop_rounded,
+    'can': Icons.inventory_2_rounded,
+    'oil': Icons.opacity_rounded,
+    'vegetable': Icons.eco_rounded,
+    'potato': Icons.eco_rounded,
+    'carrot': Icons.eco_rounded,
+    'onion': Icons.circle_rounded,
+    'garlic': Icons.spa_rounded,
+    'herb': Icons.grass_rounded,
+    'greens': Icons.grass_rounded,
+    'fruit': Icons.apple_rounded,
+    'berry': Icons.bubble_chart_rounded,
+    'meat': Icons.kebab_dining_rounded,
+    'fish': Icons.set_meal_rounded,
+    'egg': Icons.egg_rounded,
+    'eggs': Icons.egg_rounded,
+    'bread': Icons.breakfast_dining_rounded,
+    'bakery': Icons.breakfast_dining_rounded,
+    'grocery': Icons.rice_bowl_rounded,
+    'sauce': Icons.liquor_rounded,
+    'tomato': Icons.circle_rounded,
+    'cucumber': Icons.eco_rounded,
+    'pepper': Icons.local_fire_department_rounded,
+    'cabbage': Icons.eco_rounded,
+    'broccoli': Icons.forest_rounded,
+    'zucchini': Icons.eco_rounded,
+    'eggplant': Icons.eco_rounded,
+    'salad': Icons.eco_rounded,
+    'apple': Icons.apple_rounded,
+    'pear': Icons.apple_rounded,
+    'banana': Icons.food_bank_rounded,
+    'orange': Icons.circle_rounded,
+    'lemon': Icons.circle_rounded,
+    'avocado': Icons.eco_rounded,
+    'grape': Icons.bubble_chart_rounded,
+    'semi-finished': Icons.fastfood_rounded,
+    'semi_finished': Icons.fastfood_rounded,
+    'food': Icons.restaurant_rounded,
+  };
+
   static IconData iconForKey(String key) {
-    switch (key) {
-      case 'dairy':
-        return Icons.local_drink_rounded;
-      case 'cheese':
-        return Icons.bakery_dining_rounded;
-      case 'meat':
-        return Icons.kebab_dining_rounded;
-      case 'fish':
-        return Icons.set_meal_rounded;
-      case 'vegetable':
-        return Icons.eco_rounded;
-      case 'fruit':
-        return Icons.spa_rounded;
-      case 'greens':
-        return Icons.grass_rounded;
-      case 'eggs':
-        return Icons.egg_rounded;
-      case 'bakery':
-        return Icons.breakfast_dining_rounded;
-      case 'grocery':
-        return Icons.rice_bowl_rounded;
-      case 'drink':
-        return Icons.water_drop_rounded;
-      case 'sauce':
-        return Icons.liquor_rounded;
-      default:
-        return Icons.kitchen_rounded;
-    }
+    return iconByKey[key.trim().toLowerCase()] ?? Icons.kitchen_rounded;
   }
 
   static Color accentForKey(String key) {
@@ -92,7 +114,10 @@ class ProductAvatar extends StatelessWidget {
                   OxwaldColors.surfaceElevated,
                 ],
               ),
-              border: Border.all(color: accent.withValues(alpha: 0.4), width: 1),
+              border: Border.all(
+                color: accent.withValues(alpha: 0.4),
+                width: 1,
+              ),
             ),
             clipBehavior: Clip.antiAlias,
             child: imageUrl.isNotEmpty
@@ -112,7 +137,10 @@ class ProductAvatar extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: OxwaldColors.primaryViolet,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: OxwaldColors.background, width: 1.5),
+                  border: Border.all(
+                    color: OxwaldColors.background,
+                    width: 1.5,
+                  ),
                 ),
                 child: Text(
                   '×$countBadge',
@@ -151,11 +179,7 @@ class ProductAvatar extends StatelessWidget {
 
   Widget _fallbackIcon(Color accent) {
     return Center(
-      child: Icon(
-        iconForKey(iconKey),
-        color: accent,
-        size: size * 0.5,
-      ),
+      child: Icon(iconForKey(iconKey), color: accent, size: size * 0.5),
     );
   }
 }

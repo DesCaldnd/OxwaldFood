@@ -13,6 +13,15 @@ val keystoreProperties = Properties().apply {
     if (targetFile != null) {
         FileInputStream(targetFile).use { load(it) }
     }
+    val environment = mapOf(
+        "storeFile" to System.getenv("FOOD_KEYSTORE_PATH"),
+        "storePassword" to System.getenv("FOOD_STORE_PASSWORD"),
+        "keyAlias" to System.getenv("FOOD_KEY_ALIAS"),
+        "keyPassword" to System.getenv("FOOD_KEY_PASSWORD"),
+    )
+    environment.forEach { (key, value) ->
+        if (!value.isNullOrBlank()) setProperty(key, value)
+    }
 }
 
 plugins {
@@ -22,7 +31,7 @@ plugins {
 }
 
 android {
-    namespace = "com.oxwald.oxwaldfood"
+    namespace = "ru.oxwald.food"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
@@ -42,7 +51,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.oxwald.food"
+        applicationId = "ru.oxwald.food"
         minSdk = 26
         targetSdk = 36
         versionCode = flutter.versionCode
@@ -50,30 +59,31 @@ android {
         resValue("string", "app_name", "OxwaldFood")
     }
 
+    val releaseRequested = gradle.startParameter.taskNames.any {
+        it.contains("release", ignoreCase = true)
+    }
+    val signingKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+    require(!releaseRequested || signingKeys.all {
+        !keystoreProperties.getProperty(it).isNullOrBlank()
+    }) {
+        "Release requires the shared Oxwald keystore in ~/.android/keystores/oxwald-release.properties"
+    }
+
     signingConfigs {
         create("release") {
-            if (keystoreProperties.isNotEmpty()) {
-                val storeFileProp = keystoreProperties.getProperty("storeFile")
-                if (!storeFileProp.isNullOrBlank()) {
-                    storeFile = file(storeFileProp)
-                }
-                storePassword = keystoreProperties.getProperty("storePassword")
-                keyAlias = keystoreProperties.getProperty("keyAlias")
-                keyPassword = keystoreProperties.getProperty("keyPassword")
-                enableV1Signing = false
-                enableV2Signing = true
-                enableV3Signing = true
-            }
+            storeFile = file(keystoreProperties.getProperty("storeFile") ?: "missing-release.keystore")
+            storePassword = keystoreProperties.getProperty("storePassword")
+            keyAlias = keystoreProperties.getProperty("keyAlias")
+            keyPassword = keystoreProperties.getProperty("keyPassword")
+            enableV1Signing = false
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
     buildTypes {
         release {
-            signingConfig = if (keystoreProperties.isNotEmpty()) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             isShrinkResources = false
             proguardFiles(
@@ -82,7 +92,6 @@ android {
             )
         }
         debug {
-            applicationIdSuffix = ".debug"
             resValue("string", "app_name", "OxwaldFood Debug")
         }
     }
@@ -96,6 +105,9 @@ kotlin {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    implementation("androidx.core:core:1.13.1")
+    implementation("androidx.credentials:credentials:1.6.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
 }
 
 flutter {

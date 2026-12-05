@@ -1,4 +1,8 @@
+// OxwaldDesign is implemented against Flutter Material, unlike material_ui.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' as flutter;
 import 'package:material_ui/material_ui.dart';
+import 'package:oxwald_design/oxwald_design.dart' as design;
 
 class OxwaldColors {
   OxwaldColors._();
@@ -83,10 +87,95 @@ class OxwaldColors {
   }
 }
 
+/// Bridges OxwaldDesign's Flutter Material theme into the material_ui app.
+class OxwaldDesignScope extends StatelessWidget {
+  final Widget child;
+
+  const OxwaldDesignScope({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return flutter.Theme(data: OxwaldTheme.designTheme(), child: child);
+  }
+}
+
 class OxwaldTheme {
   OxwaldTheme._();
 
-  static ThemeData darkTheme() {
+  /// Keeps the material_ui theme consumed by the existing application intact.
+  static ThemeData darkTheme() => _legacyDarkTheme();
+
+  /// Flutter Material companion theme for OxwaldDesign widgets only.
+  static flutter.ThemeData designTheme() {
+    final colors = design.OxwaldColors.dark.copyWith(
+      bg: OxwaldColors.background,
+      bgGlow: OxwaldColors.background,
+      surface1: OxwaldColors.surface,
+      surface2: OxwaldColors.surfaceElevated,
+      surfaceInset: OxwaldColors.surfaceElevated,
+      sheet: OxwaldColors.surface,
+      sheetTile: OxwaldColors.surfaceElevated,
+      divider: OxwaldColors.borderViolet,
+      borderStrong: OxwaldColors.primaryVioletSoft,
+      track: OxwaldColors.borderViolet,
+      outline: OxwaldColors.borderViolet,
+      grabber: OxwaldColors.textMuted,
+      textPrimary: OxwaldColors.textPrimary,
+      textSecondary: OxwaldColors.textSecondary,
+      textTertiary: OxwaldColors.textSecondary,
+      textMuted: OxwaldColors.textMuted,
+      ok: OxwaldColors.mintCyan,
+      okInk: OxwaldColors.mintCyan,
+      warn: OxwaldColors.amberWarning,
+      warnInk: OxwaldColors.amberWarning,
+      danger: OxwaldColors.roseUrgent,
+      dangerInk: OxwaldColors.roseUrgent,
+      info: OxwaldColors.electricBlue,
+      infoInk: OxwaldColors.electricBlue,
+      violet: OxwaldColors.primaryVioletSoft,
+      violetInk: OxwaldColors.primaryVioletSoft,
+      toastBg: OxwaldColors.surfaceElevated,
+      toastFg: OxwaldColors.textPrimary,
+    );
+
+    return design.OxwaldTheme.dark(
+      accent: design.OxwaldAccents.food,
+      colors: colors,
+    ).copyWith(
+      scaffoldBackgroundColor: OxwaldColors.background,
+      canvasColor: OxwaldColors.background,
+      cardTheme: flutter.CardThemeData(
+        color: OxwaldColors.surface,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: flutter.RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const flutter.BorderSide(color: OxwaldColors.borderViolet),
+        ),
+      ),
+      bottomSheetTheme: const flutter.BottomSheetThemeData(
+        backgroundColor: OxwaldColors.surface,
+        surfaceTintColor: flutter.Colors.transparent,
+        shape: flutter.RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+      ),
+      dialogTheme: flutter.DialogThemeData(
+        backgroundColor: OxwaldColors.surface,
+        surfaceTintColor: flutter.Colors.transparent,
+        shape: flutter.RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: const flutter.BorderSide(color: OxwaldColors.borderViolet),
+        ),
+      ),
+      dividerTheme: const flutter.DividerThemeData(
+        color: OxwaldColors.borderViolet,
+        thickness: 1,
+      ),
+    );
+  }
+
+  static ThemeData _legacyDarkTheme() {
     const colorScheme = ColorScheme.dark(
       primary: OxwaldColors.primaryViolet,
       onPrimary: Colors.white,
@@ -139,13 +228,17 @@ class OxwaldTheme {
           return TextStyle(
             fontSize: 12,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? OxwaldColors.textPrimary : OxwaldColors.textSecondary,
+            color: selected
+                ? OxwaldColors.textPrimary
+                : OxwaldColors.textSecondary,
           );
         }),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
-            color: selected ? OxwaldColors.mintCyan : OxwaldColors.textSecondary,
+            color: selected
+                ? OxwaldColors.mintCyan
+                : OxwaldColors.textSecondary,
             size: 24,
           );
         }),
@@ -155,7 +248,10 @@ class OxwaldTheme {
         fillColor: OxwaldColors.surfaceElevated,
         hintStyle: const TextStyle(color: OxwaldColors.textMuted),
         labelStyle: const TextStyle(color: OxwaldColors.textSecondary),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 14,
+        ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: const BorderSide(color: OxwaldColors.borderViolet),
@@ -166,14 +262,19 @@ class OxwaldTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: OxwaldColors.electricBlue, width: 1.5),
+          borderSide: const BorderSide(
+            color: OxwaldColors.electricBlue,
+            width: 1.5,
+          ),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: OxwaldColors.electricBlue,
           foregroundColor: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
           textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
         ),
@@ -182,7 +283,9 @@ class OxwaldTheme {
         style: OutlinedButton.styleFrom(
           foregroundColor: OxwaldColors.textPrimary,
           side: const BorderSide(color: OxwaldColors.borderViolet),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         ),
       ),
@@ -190,7 +293,10 @@ class OxwaldTheme {
         backgroundColor: OxwaldColors.surfaceElevated,
         selectedColor: OxwaldColors.primaryViolet,
         disabledColor: OxwaldColors.surface,
-        labelStyle: const TextStyle(color: OxwaldColors.textPrimary, fontSize: 13),
+        labelStyle: const TextStyle(
+          color: OxwaldColors.textPrimary,
+          fontSize: 13,
+        ),
         side: const BorderSide(color: OxwaldColors.borderViolet),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),

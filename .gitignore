@@ -6,13 +6,28 @@ dist/
 *.db
 *.db-wal
 *.db-shm
+__pycache__/
+*.py[cod]
 .DS_Store
 
-# Signing secrets (never commit)
+# Local audit inputs, dependencies and disposable toolchains
+/code-rules-deps/
+/code-rules-input/
+/code-rules-tools/
+
+# Signing secrets and local environment (never commit)
 mobile/android/key.properties
 **/secret*.yaml
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.pem
+.env
+**/.env
+!.env.example
+!.env.sample
+!.env.template
 
 # Flutter / Dart
 mobile/.dart_tool/

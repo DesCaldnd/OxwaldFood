@@ -150,16 +150,10 @@ spec:
                 secretKeyRef:
                   name: oxwaldfood-secrets
                   key: database-url
-            - name: OWNER_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: oxwaldfood-secrets
-                  key: owner-password
-            - name: JWT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: oxwaldfood-secrets
-                  key: jwt-secret
+            - name: PASS_GRPC_ADDR
+              value: "oxwaldpass.oxwaldpass.svc.cluster.local:8080"
+            - name: PASS_JWKS_URL
+              value: "https://oxwald.ru/pass/.well-known/jwks.json"
           resources:
             requests:
               cpu: 20m

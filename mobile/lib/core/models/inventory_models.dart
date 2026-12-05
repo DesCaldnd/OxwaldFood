@@ -70,7 +70,9 @@ enum ExpiryPolicyType {
   }
 
   static ExpiryPolicyType fromDb(String? v) {
-    return v == 'autoByCategory' ? ExpiryPolicyType.autoByCategory : ExpiryPolicyType.packageDate;
+    return v == 'autoByCategory'
+        ? ExpiryPolicyType.autoByCategory
+        : ExpiryPolicyType.packageDate;
   }
 }
 
@@ -270,52 +272,52 @@ class CategoryModel {
   }
 
   factory CategoryModel.fromProto(pb.Category c) => CategoryModel(
-        id: c.id,
-        slug: c.slug,
-        titleRu: c.titleRu,
-        requiresChestnyZnak: c.requiresChestnyZnak,
-        expiryPolicy: ExpiryPolicyType.fromProto(c.expiryPolicy),
-        freezePolicy: FreezePolicyType.fromProto(c.freezePolicy),
-        freezeNoteRu: c.freezeNoteRu,
-        shelfDaysFridge: c.shelfDaysFridge,
-        shelfDaysPantry: c.shelfDaysPantry,
-        shelfDaysFreezer: c.shelfDaysFreezer,
-        afterOpenHours: c.afterOpenHours,
-        iconKey: c.iconKey,
-        defaultZone: StorageZoneType.fromProto(c.defaultZone),
-      );
+    id: c.id,
+    slug: c.slug,
+    titleRu: c.titleRu,
+    requiresChestnyZnak: c.requiresChestnyZnak,
+    expiryPolicy: ExpiryPolicyType.fromProto(c.expiryPolicy),
+    freezePolicy: FreezePolicyType.fromProto(c.freezePolicy),
+    freezeNoteRu: c.freezeNoteRu,
+    shelfDaysFridge: c.shelfDaysFridge,
+    shelfDaysPantry: c.shelfDaysPantry,
+    shelfDaysFreezer: c.shelfDaysFreezer,
+    afterOpenHours: c.afterOpenHours,
+    iconKey: c.iconKey,
+    defaultZone: StorageZoneType.fromProto(c.defaultZone),
+  );
 
   Map<String, Object?> toDb() => {
-        'id': id,
-        'slug': slug,
-        'title_ru': titleRu,
-        'requires_chestny_znak': requiresChestnyZnak ? 1 : 0,
-        'expiry_policy': expiryPolicy.name,
-        'freeze_policy': freezePolicy.name,
-        'freeze_note_ru': freezeNoteRu,
-        'shelf_days_fridge': shelfDaysFridge,
-        'shelf_days_pantry': shelfDaysPantry,
-        'shelf_days_freezer': shelfDaysFreezer,
-        'after_open_hours': afterOpenHours,
-        'icon_key': iconKey,
-        'default_zone': defaultZone.dbValue,
-      };
+    'id': id,
+    'slug': slug,
+    'title_ru': titleRu,
+    'requires_chestny_znak': requiresChestnyZnak ? 1 : 0,
+    'expiry_policy': expiryPolicy.name,
+    'freeze_policy': freezePolicy.name,
+    'freeze_note_ru': freezeNoteRu,
+    'shelf_days_fridge': shelfDaysFridge,
+    'shelf_days_pantry': shelfDaysPantry,
+    'shelf_days_freezer': shelfDaysFreezer,
+    'after_open_hours': afterOpenHours,
+    'icon_key': iconKey,
+    'default_zone': defaultZone.dbValue,
+  };
 
   factory CategoryModel.fromDb(Map<String, Object?> m) => CategoryModel(
-        id: m['id'] as String,
-        slug: (m['slug'] as String?) ?? '',
-        titleRu: (m['title_ru'] as String?) ?? '',
-        requiresChestnyZnak: (m['requires_chestny_znak'] as int? ?? 0) == 1,
-        expiryPolicy: ExpiryPolicyType.fromDb(m['expiry_policy'] as String?),
-        freezePolicy: FreezePolicyType.fromDb(m['freeze_policy'] as String?),
-        freezeNoteRu: (m['freeze_note_ru'] as String?) ?? '',
-        shelfDaysFridge: (m['shelf_days_fridge'] as int?) ?? 7,
-        shelfDaysPantry: (m['shelf_days_pantry'] as int?) ?? 14,
-        shelfDaysFreezer: (m['shelf_days_freezer'] as int?) ?? 90,
-        afterOpenHours: (m['after_open_hours'] as int?) ?? 72,
-        iconKey: (m['icon_key'] as String?) ?? 'food',
-        defaultZone: StorageZoneType.fromDb(m['default_zone'] as String?),
-      );
+    id: m['id'] as String,
+    slug: (m['slug'] as String?) ?? '',
+    titleRu: (m['title_ru'] as String?) ?? '',
+    requiresChestnyZnak: (m['requires_chestny_znak'] as int? ?? 0) == 1,
+    expiryPolicy: ExpiryPolicyType.fromDb(m['expiry_policy'] as String?),
+    freezePolicy: FreezePolicyType.fromDb(m['freeze_policy'] as String?),
+    freezeNoteRu: (m['freeze_note_ru'] as String?) ?? '',
+    shelfDaysFridge: (m['shelf_days_fridge'] as int?) ?? 7,
+    shelfDaysPantry: (m['shelf_days_pantry'] as int?) ?? 14,
+    shelfDaysFreezer: (m['shelf_days_freezer'] as int?) ?? 90,
+    afterOpenHours: (m['after_open_hours'] as int?) ?? 72,
+    iconKey: (m['icon_key'] as String?) ?? 'food',
+    defaultZone: StorageZoneType.fromDb(m['default_zone'] as String?),
+  );
 }
 
 class CatalogProductModel {
@@ -386,7 +388,8 @@ class CatalogProductModel {
     }
   }
 
-  factory CatalogProductModel.fromProto(pb.CatalogProduct p) => CatalogProductModel(
+  factory CatalogProductModel.fromProto(pb.CatalogProduct p) =>
+      CatalogProductModel(
         id: p.id,
         gtin: p.gtin,
         isWeighted: p.isWeighted,
@@ -415,34 +418,35 @@ class CatalogProductModel {
       );
 
   Map<String, Object?> toDb() => {
-        'id': id,
-        'gtin': gtin,
-        'is_weighted': isWeighted ? 1 : 0,
-        'title': title,
-        'variety': variety,
-        'brand': brand,
-        'category_id': categoryId,
-        'category_title_ru': categoryTitleRu,
-        'image_url': imageUrl,
-        'kcal_100g': kcal100g,
-        'proteins_100g': proteins100g,
-        'fats_100g': fats100g,
-        'carbs_100g': carbs100g,
-        'nutriscore': nutriscore,
-        'requires_chestny_znak': requiresChestnyZnak ? 1 : 0,
-        'expiry_policy': expiryPolicy.name,
-        'freeze_policy': freezePolicy.name,
-        'freeze_note_ru': freezeNoteRu,
-        'shelf_days_fridge': shelfDaysFridge,
-        'shelf_days_pantry': shelfDaysPantry,
-        'shelf_days_freezer': shelfDaysFreezer,
-        'after_open_hours': afterOpenHours,
-        'icon_key': iconKey,
-        'default_zone': defaultZone.dbValue,
-        'source': source,
-      };
+    'id': id,
+    'gtin': gtin,
+    'is_weighted': isWeighted ? 1 : 0,
+    'title': title,
+    'variety': variety,
+    'brand': brand,
+    'category_id': categoryId,
+    'category_title_ru': categoryTitleRu,
+    'image_url': imageUrl,
+    'kcal_100g': kcal100g,
+    'proteins_100g': proteins100g,
+    'fats_100g': fats100g,
+    'carbs_100g': carbs100g,
+    'nutriscore': nutriscore,
+    'requires_chestny_znak': requiresChestnyZnak ? 1 : 0,
+    'expiry_policy': expiryPolicy.name,
+    'freeze_policy': freezePolicy.name,
+    'freeze_note_ru': freezeNoteRu,
+    'shelf_days_fridge': shelfDaysFridge,
+    'shelf_days_pantry': shelfDaysPantry,
+    'shelf_days_freezer': shelfDaysFreezer,
+    'after_open_hours': afterOpenHours,
+    'icon_key': iconKey,
+    'default_zone': defaultZone.dbValue,
+    'source': source,
+  };
 
-  factory CatalogProductModel.fromDb(Map<String, Object?> m) => CatalogProductModel(
+  factory CatalogProductModel.fromDb(Map<String, Object?> m) =>
+      CatalogProductModel(
         id: m['id'] as String,
         gtin: (m['gtin'] as String?) ?? '',
         isWeighted: (m['is_weighted'] as int? ?? 0) == 1,
@@ -481,7 +485,9 @@ DateTime calculateEffectiveExpiry({
     return sealedExpiresAt;
   }
   final afterOpenLimit = openedAt.add(Duration(hours: afterOpenHours));
-  return afterOpenLimit.isBefore(sealedExpiresAt) ? afterOpenLimit : sealedExpiresAt;
+  return afterOpenLimit.isBefore(sealedExpiresAt)
+      ? afterOpenLimit
+      : sealedExpiresAt;
 }
 
 class InventoryUnitModel {
@@ -542,7 +548,8 @@ class InventoryUnitModel {
     final nextOpenedAt = clearOpenedAt ? null : (openedAt ?? this.openedAt);
     final nextSealed = sealedExpiresAt ?? this.sealedExpiresAt;
     final nextAfterOpen = afterOpenHours ?? this.afterOpenHours;
-    final nextEffective = effectiveExpiresAt ??
+    final nextEffective =
+        effectiveExpiresAt ??
         calculateEffectiveExpiry(
           sealedExpiresAt: nextSealed,
           isOpened: nextOpened,
@@ -582,55 +589,70 @@ class InventoryUnitModel {
       quantityLabel: u.quantityLabel,
       serialCode: u.serialCode,
       hasChestnyZnak: u.hasChestnyZnak,
-      addedAt: DateTime.fromMillisecondsSinceEpoch(u.addedAtUnix.toInt() * 1000),
-      sealedExpiresAt: DateTime.fromMillisecondsSinceEpoch(u.sealedExpiresAtUnix.toInt() * 1000),
+      addedAt: DateTime.fromMillisecondsSinceEpoch(
+        u.addedAtUnix.toInt() * 1000,
+      ),
+      sealedExpiresAt: DateTime.fromMillisecondsSinceEpoch(
+        u.sealedExpiresAtUnix.toInt() * 1000,
+      ),
       isOpened: u.isOpened,
       openedAt: u.openedAtUnix > 0
           ? DateTime.fromMillisecondsSinceEpoch(u.openedAtUnix.toInt() * 1000)
           : null,
       afterOpenHours: u.afterOpenHours,
-      effectiveExpiresAt:
-          DateTime.fromMillisecondsSinceEpoch(u.effectiveExpiresAtUnix.toInt() * 1000),
+      effectiveExpiresAt: DateTime.fromMillisecondsSinceEpoch(
+        u.effectiveExpiresAtUnix.toInt() * 1000,
+      ),
       status: UnitStatusType.fromProto(u.status),
       closedAt: u.closedAtUnix > 0
           ? DateTime.fromMillisecondsSinceEpoch(u.closedAtUnix.toInt() * 1000)
           : null,
-      updatedAt: DateTime.fromMillisecondsSinceEpoch(u.updatedAtUnix.toInt() * 1000),
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(
+        u.updatedAtUnix.toInt() * 1000,
+      ),
     );
   }
 
   pb.AddUnitInput toAddProto() => pb.AddUnitInput(
-        clientUnitId: id,
-        productId: productId,
-        storageZone: storageZone.toProto(),
-        weightGrams: weightGrams,
-        quantityLabel: quantityLabel,
-        serialCode: serialCode,
-        hasChestnyZnak: hasChestnyZnak,
-        sealedExpiresAtUnix: Int64(sealedExpiresAt.millisecondsSinceEpoch ~/ 1000),
-        afterOpenHours: afterOpenHours,
-      );
+    clientUnitId: id,
+    productId: productId,
+    storageZone: storageZone.toProto(),
+    weightGrams: weightGrams,
+    quantityLabel: quantityLabel,
+    serialCode: serialCode,
+    hasChestnyZnak: hasChestnyZnak,
+    sealedExpiresAtUnix: Int64(sealedExpiresAt.millisecondsSinceEpoch ~/ 1000),
+    afterOpenHours: afterOpenHours,
+  );
 
   Map<String, Object?> toDb() => {
-        'id': id,
-        'product_id': productId,
-        'storage_zone': storageZone.dbValue,
-        'weight_grams': weightGrams,
-        'quantity_label': quantityLabel,
-        'serial_code': serialCode,
-        'has_chestny_znak': hasChestnyZnak ? 1 : 0,
-        'added_at_unix': addedAt.millisecondsSinceEpoch ~/ 1000,
-        'sealed_expires_at_unix': sealedExpiresAt.millisecondsSinceEpoch ~/ 1000,
-        'is_opened': isOpened ? 1 : 0,
-        'opened_at_unix': openedAt != null ? openedAt!.millisecondsSinceEpoch ~/ 1000 : 0,
-        'after_open_hours': afterOpenHours,
-        'effective_expires_at_unix': effectiveExpiresAt.millisecondsSinceEpoch ~/ 1000,
-        'status': status.name,
-        'closed_at_unix': closedAt != null ? closedAt!.millisecondsSinceEpoch ~/ 1000 : 0,
-        'updated_at_unix': updatedAt.millisecondsSinceEpoch ~/ 1000,
-      };
+    'id': id,
+    'product_id': productId,
+    'storage_zone': storageZone.dbValue,
+    'weight_grams': weightGrams,
+    'quantity_label': quantityLabel,
+    'serial_code': serialCode,
+    'has_chestny_znak': hasChestnyZnak ? 1 : 0,
+    'added_at_unix': addedAt.millisecondsSinceEpoch ~/ 1000,
+    'sealed_expires_at_unix': sealedExpiresAt.millisecondsSinceEpoch ~/ 1000,
+    'is_opened': isOpened ? 1 : 0,
+    'opened_at_unix': openedAt != null
+        ? openedAt!.millisecondsSinceEpoch ~/ 1000
+        : 0,
+    'after_open_hours': afterOpenHours,
+    'effective_expires_at_unix':
+        effectiveExpiresAt.millisecondsSinceEpoch ~/ 1000,
+    'status': status.name,
+    'closed_at_unix': closedAt != null
+        ? closedAt!.millisecondsSinceEpoch ~/ 1000
+        : 0,
+    'updated_at_unix': updatedAt.millisecondsSinceEpoch ~/ 1000,
+  };
 
-  factory InventoryUnitModel.fromDb(Map<String, Object?> m, CatalogProductModel product) {
+  factory InventoryUnitModel.fromDb(
+    Map<String, Object?> m,
+    CatalogProductModel product,
+  ) {
     final openedUnix = (m['opened_at_unix'] as int?) ?? 0;
     final closedUnix = (m['closed_at_unix'] as int?) ?? 0;
     return InventoryUnitModel(
@@ -642,17 +664,27 @@ class InventoryUnitModel {
       quantityLabel: (m['quantity_label'] as String?) ?? '',
       serialCode: (m['serial_code'] as String?) ?? '',
       hasChestnyZnak: (m['has_chestny_znak'] as int? ?? 0) == 1,
-      addedAt: DateTime.fromMillisecondsSinceEpoch(((m['added_at_unix'] as int?) ?? 0) * 1000),
-      sealedExpiresAt:
-          DateTime.fromMillisecondsSinceEpoch(((m['sealed_expires_at_unix'] as int?) ?? 0) * 1000),
+      addedAt: DateTime.fromMillisecondsSinceEpoch(
+        ((m['added_at_unix'] as int?) ?? 0) * 1000,
+      ),
+      sealedExpiresAt: DateTime.fromMillisecondsSinceEpoch(
+        ((m['sealed_expires_at_unix'] as int?) ?? 0) * 1000,
+      ),
       isOpened: (m['is_opened'] as int? ?? 0) == 1,
-      openedAt: openedUnix > 0 ? DateTime.fromMillisecondsSinceEpoch(openedUnix * 1000) : null,
+      openedAt: openedUnix > 0
+          ? DateTime.fromMillisecondsSinceEpoch(openedUnix * 1000)
+          : null,
       afterOpenHours: (m['after_open_hours'] as int?) ?? 72,
       effectiveExpiresAt: DateTime.fromMillisecondsSinceEpoch(
-          ((m['effective_expires_at_unix'] as int?) ?? 0) * 1000),
+        ((m['effective_expires_at_unix'] as int?) ?? 0) * 1000,
+      ),
       status: UnitStatusType.fromDb(m['status'] as String?),
-      closedAt: closedUnix > 0 ? DateTime.fromMillisecondsSinceEpoch(closedUnix * 1000) : null,
-      updatedAt: DateTime.fromMillisecondsSinceEpoch(((m['updated_at_unix'] as int?) ?? 0) * 1000),
+      closedAt: closedUnix > 0
+          ? DateTime.fromMillisecondsSinceEpoch(closedUnix * 1000)
+          : null,
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(
+        ((m['updated_at_unix'] as int?) ?? 0) * 1000,
+      ),
     );
   }
 }
@@ -670,9 +702,10 @@ class ProductStack {
     required this.product,
     required List<InventoryUnitModel> units,
   }) : units = List<InventoryUnitModel>.unmodifiable(
-          List<InventoryUnitModel>.from(units)
-            ..sort((a, b) => a.effectiveExpiresAt.compareTo(b.effectiveExpiresAt)),
-        );
+         List<InventoryUnitModel>.from(units)..sort(
+           (a, b) => a.effectiveExpiresAt.compareTo(b.effectiveExpiresAt),
+         ),
+       );
 
   String get stackKey => '${productId}__${storageZone.dbValue}';
   int get totalCount => units.length;
@@ -682,7 +715,8 @@ class ProductStack {
   bool get hasAnyChestnyZnak => units.any((u) => u.hasChestnyZnak);
 
   DateTime get earliestExpiry => units.first.effectiveExpiresAt;
-  DateTime? get nextExpiry => units.length > 1 ? units[1].effectiveExpiresAt : null;
+  DateTime? get nextExpiry =>
+      units.length > 1 ? units[1].effectiveExpiresAt : null;
 
   int get totalWeightGrams => units.fold(0, (sum, u) => sum + u.weightGrams);
 
@@ -720,12 +754,14 @@ class ProductStack {
     }
 
     final stacks = grouped.values
-        .map((list) => ProductStack(
-              productId: list.first.productId,
-              storageZone: list.first.storageZone,
-              product: list.first.product,
-              units: list,
-            ))
+        .map(
+          (list) => ProductStack(
+            productId: list.first.productId,
+            storageZone: list.first.storageZone,
+            product: list.first.product,
+            units: list,
+          ),
+        )
         .toList();
 
     stacks.sort((a, b) => a.earliestExpiry.compareTo(b.earliestExpiry));
@@ -758,46 +794,50 @@ class ShoppingItemModel {
     bool? isChecked,
     int? sortOrder,
     DateTime? updatedAt,
-  }) =>
-      ShoppingItemModel(
-        id: id,
-        listId: listId,
-        title: title ?? this.title,
-        quantityLabel: quantityLabel ?? this.quantityLabel,
-        isChecked: isChecked ?? this.isChecked,
-        sortOrder: sortOrder ?? this.sortOrder,
-        updatedAt: updatedAt ?? DateTime.now(),
-      );
+  }) => ShoppingItemModel(
+    id: id,
+    listId: listId,
+    title: title ?? this.title,
+    quantityLabel: quantityLabel ?? this.quantityLabel,
+    isChecked: isChecked ?? this.isChecked,
+    sortOrder: sortOrder ?? this.sortOrder,
+    updatedAt: updatedAt ?? DateTime.now(),
+  );
 
-  factory ShoppingItemModel.fromProto(pb.ShoppingListItem i) => ShoppingItemModel(
+  factory ShoppingItemModel.fromProto(pb.ShoppingListItem i) =>
+      ShoppingItemModel(
         id: i.id,
         listId: i.listId,
         title: i.title,
         quantityLabel: i.quantityLabel,
         isChecked: i.isChecked,
         sortOrder: i.sortOrder,
-        updatedAt: DateTime.fromMillisecondsSinceEpoch(i.updatedAtUnix.toInt() * 1000),
+        updatedAt: DateTime.fromMillisecondsSinceEpoch(
+          i.updatedAtUnix.toInt() * 1000,
+        ),
       );
 
   Map<String, Object?> toDb() => {
-        'id': id,
-        'list_id': listId,
-        'title': title,
-        'quantity_label': quantityLabel,
-        'is_checked': isChecked ? 1 : 0,
-        'sort_order': sortOrder,
-        'updated_at_unix': updatedAt.millisecondsSinceEpoch ~/ 1000,
-      };
+    'id': id,
+    'list_id': listId,
+    'title': title,
+    'quantity_label': quantityLabel,
+    'is_checked': isChecked ? 1 : 0,
+    'sort_order': sortOrder,
+    'updated_at_unix': updatedAt.millisecondsSinceEpoch ~/ 1000,
+  };
 
   factory ShoppingItemModel.fromDb(Map<String, Object?> m) => ShoppingItemModel(
-        id: m['id'] as String,
-        listId: m['list_id'] as String,
-        title: (m['title'] as String?) ?? '',
-        quantityLabel: (m['quantity_label'] as String?) ?? '',
-        isChecked: (m['is_checked'] as int? ?? 0) == 1,
-        sortOrder: (m['sort_order'] as int?) ?? 0,
-        updatedAt: DateTime.fromMillisecondsSinceEpoch(((m['updated_at_unix'] as int?) ?? 0) * 1000),
-      );
+    id: m['id'] as String,
+    listId: m['list_id'] as String,
+    title: (m['title'] as String?) ?? '',
+    quantityLabel: (m['quantity_label'] as String?) ?? '',
+    isChecked: (m['is_checked'] as int? ?? 0) == 1,
+    sortOrder: (m['sort_order'] as int?) ?? 0,
+    updatedAt: DateTime.fromMillisecondsSinceEpoch(
+      ((m['updated_at_unix'] as int?) ?? 0) * 1000,
+    ),
+  );
 }
 
 class ShoppingListModel {
@@ -824,10 +864,12 @@ class ShoppingListModel {
   });
 
   List<ShoppingItemModel> get uncheckedItems =>
-      items.where((i) => !i.isChecked).toList()..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+      items.where((i) => !i.isChecked).toList()
+        ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
 
   List<ShoppingItemModel> get checkedItems =>
-      items.where((i) => i.isChecked).toList()..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+      items.where((i) => i.isChecked).toList()
+        ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
 
   ShoppingListModel copyWith({
     String? title,
@@ -838,65 +880,74 @@ class ShoppingListModel {
     String? reminderTime,
     List<ShoppingItemModel>? items,
     DateTime? updatedAt,
-  }) =>
-      ShoppingListModel(
-        id: id,
-        title: title ?? this.title,
-        shareToken: shareToken ?? this.shareToken,
-        shareUrl: shareUrl ?? this.shareUrl,
-        shareEditable: shareEditable ?? this.shareEditable,
-        reminderDaysMask: reminderDaysMask ?? this.reminderDaysMask,
-        reminderTime: reminderTime ?? this.reminderTime,
-        items: items ?? this.items,
-        updatedAt: updatedAt ?? DateTime.now(),
-      );
+  }) => ShoppingListModel(
+    id: id,
+    title: title ?? this.title,
+    shareToken: shareToken ?? this.shareToken,
+    shareUrl: shareUrl ?? this.shareUrl,
+    shareEditable: shareEditable ?? this.shareEditable,
+    reminderDaysMask: reminderDaysMask ?? this.reminderDaysMask,
+    reminderTime: reminderTime ?? this.reminderTime,
+    items: items ?? this.items,
+    updatedAt: updatedAt ?? DateTime.now(),
+  );
 
   factory ShoppingListModel.fromProto(pb.ShoppingList l) => ShoppingListModel(
-        id: l.id,
-        title: l.title,
-        shareToken: l.shareToken,
-        shareUrl: l.shareUrl,
-        shareEditable: l.shareEditable,
-        reminderDaysMask: l.reminderDaysMask,
-        reminderTime: l.reminderTime.isNotEmpty ? l.reminderTime : '11:00',
-        items: l.items.map(ShoppingItemModel.fromProto).toList(),
-        updatedAt: DateTime.fromMillisecondsSinceEpoch(l.updatedAtUnix.toInt() * 1000),
-      );
+    id: l.id,
+    title: l.title,
+    shareToken: l.shareToken,
+    shareUrl: l.shareUrl,
+    shareEditable: l.shareEditable,
+    reminderDaysMask: l.reminderDaysMask,
+    reminderTime: l.reminderTime.isNotEmpty ? l.reminderTime : '11:00',
+    items: l.items.map(ShoppingItemModel.fromProto).toList(),
+    updatedAt: DateTime.fromMillisecondsSinceEpoch(
+      l.updatedAtUnix.toInt() * 1000,
+    ),
+  );
 
   Map<String, Object?> toDb() => {
-        'id': id,
-        'title': title,
-        'share_token': shareToken,
-        'share_url': shareUrl,
-        'share_editable': shareEditable ? 1 : 0,
-        'reminder_days_mask': reminderDaysMask,
-        'reminder_time': reminderTime,
-        'updated_at_unix': updatedAt.millisecondsSinceEpoch ~/ 1000,
-      };
+    'id': id,
+    'title': title,
+    'share_token': shareToken,
+    'share_url': shareUrl,
+    'share_editable': shareEditable ? 1 : 0,
+    'reminder_days_mask': reminderDaysMask,
+    'reminder_time': reminderTime,
+    'updated_at_unix': updatedAt.millisecondsSinceEpoch ~/ 1000,
+  };
 
-  factory ShoppingListModel.fromDb(Map<String, Object?> m, List<ShoppingItemModel> items) =>
-      ShoppingListModel(
-        id: m['id'] as String,
-        title: (m['title'] as String?) ?? '',
-        shareToken: (m['share_token'] as String?) ?? '',
-        shareUrl: (m['share_url'] as String?) ?? '',
-        shareEditable: (m['share_editable'] as int? ?? 1) == 1,
-        reminderDaysMask: (m['reminder_days_mask'] as int?) ?? 64,
-        reminderTime: (m['reminder_time'] as String?) ?? '11:00',
-        items: items,
-        updatedAt: DateTime.fromMillisecondsSinceEpoch(((m['updated_at_unix'] as int?) ?? 0) * 1000),
-      );
+  factory ShoppingListModel.fromDb(
+    Map<String, Object?> m,
+    List<ShoppingItemModel> items,
+  ) => ShoppingListModel(
+    id: m['id'] as String,
+    title: (m['title'] as String?) ?? '',
+    shareToken: (m['share_token'] as String?) ?? '',
+    shareUrl: (m['share_url'] as String?) ?? '',
+    shareEditable: (m['share_editable'] as int? ?? 1) == 1,
+    reminderDaysMask: (m['reminder_days_mask'] as int?) ?? 64,
+    reminderTime: (m['reminder_time'] as String?) ?? '11:00',
+    items: items,
+    updatedAt: DateTime.fromMillisecondsSinceEpoch(
+      ((m['updated_at_unix'] as int?) ?? 0) * 1000,
+    ),
+  );
 
   String formatChecklistText() {
     final buf = StringBuffer('🛒 $title\n');
     for (final item in uncheckedItems) {
-      final qty = item.quantityLabel.isNotEmpty ? ' — ${item.quantityLabel}' : '';
+      final qty = item.quantityLabel.isNotEmpty
+          ? ' — ${item.quantityLabel}'
+          : '';
       buf.writeln('☐ ${item.title}$qty');
     }
     if (checkedItems.isNotEmpty) {
       buf.writeln('\nКуплено:');
       for (final item in checkedItems) {
-        final qty = item.quantityLabel.isNotEmpty ? ' — ${item.quantityLabel}' : '';
+        final qty = item.quantityLabel.isNotEmpty
+            ? ' — ${item.quantityLabel}'
+            : '';
         buf.writeln('☑ ${item.title}$qty');
       }
     }
@@ -905,30 +956,6 @@ class ShoppingListModel {
     }
     return buf.toString().trim();
   }
-}
-
-class DeviceInfoModel {
-  final String id;
-  final String name;
-  final DateTime createdAt;
-  final DateTime lastSeenAt;
-  final bool isCurrent;
-
-  const DeviceInfoModel({
-    required this.id,
-    required this.name,
-    required this.createdAt,
-    required this.lastSeenAt,
-    required this.isCurrent,
-  });
-
-  factory DeviceInfoModel.fromProto(pb.DeviceInfo d) => DeviceInfoModel(
-        id: d.id,
-        name: d.name,
-        createdAt: DateTime.fromMillisecondsSinceEpoch(d.createdAtUnix.toInt() * 1000),
-        lastSeenAt: DateTime.fromMillisecondsSinceEpoch(d.lastSeenAtUnix.toInt() * 1000),
-        isCurrent: d.isCurrent,
-      );
 }
 
 class PendingOpModel {
@@ -945,18 +972,18 @@ class PendingOpModel {
   });
 
   Map<String, Object?> toDb() => {
-        if (id != null) 'id': id,
-        'op_type': opType,
-        'payload_json': payloadJson,
-        'created_at_unix': createdAtUnix,
-      };
+    if (id != null) 'id': id,
+    'op_type': opType,
+    'payload_json': payloadJson,
+    'created_at_unix': createdAtUnix,
+  };
 
   factory PendingOpModel.fromDb(Map<String, Object?> m) => PendingOpModel(
-        id: m['id'] as int?,
-        opType: m['op_type'] as String,
-        payloadJson: m['payload_json'] as String,
-        createdAtUnix: (m['created_at_unix'] as int?) ?? 0,
-      );
+    id: m['id'] as int?,
+    opType: m['op_type'] as String,
+    payloadJson: m['payload_json'] as String,
+    createdAtUnix: (m['created_at_unix'] as int?) ?? 0,
+  );
 }
 
 class ScanResolutionModel {
@@ -992,7 +1019,8 @@ class ScanResolutionModel {
     this.warningMessage = '',
   });
 
-  factory ScanResolutionModel.fromProto(pb.ResolveScanResponse r) => ScanResolutionModel(
+  factory ScanResolutionModel.fromProto(pb.ResolveScanResponse r) =>
+      ScanResolutionModel(
         detectedType: r.detectedType,
         foundInCatalog: r.foundInCatalog,
         product: r.hasProduct() && r.product.id.isNotEmpty
@@ -1006,7 +1034,9 @@ class ScanResolutionModel {
         weightedPluPrefix: r.weightedPluPrefix,
         needsManualExpiry: r.needsManualExpiry,
         suggestedExpiresAt: r.suggestedExpiresAtUnix > 0
-            ? DateTime.fromMillisecondsSinceEpoch(r.suggestedExpiresAtUnix.toInt() * 1000)
+            ? DateTime.fromMillisecondsSinceEpoch(
+                r.suggestedExpiresAtUnix.toInt() * 1000,
+              )
             : null,
         expirySource: r.expirySource,
         suggestedZone: StorageZoneType.fromProto(r.suggestedZone),

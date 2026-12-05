@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:oxwald_design/oxwald_design.dart' as design;
 
 import 'package:oxwaldfood/core/models/inventory_models.dart';
 import 'package:oxwaldfood/core/theme/oxwald_theme.dart';
 import 'package:oxwaldfood/data/repository/food_repository.dart';
+import 'package:oxwaldfood/ui/product_title_validation.dart';
 import 'package:oxwaldfood/ui/widgets/freeze_policy_dialog.dart';
 import 'package:oxwaldfood/ui/widgets/product_avatar.dart';
 
@@ -15,23 +17,91 @@ Future<void> showProductDetailSheet({
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (ctx) => _ProductDetailSheetBody(
-      repo: repo,
-      stackKey: initialStack.stackKey,
-      fallbackStack: initialStack,
+    builder: (ctx) {
+      var selectedZone = initialStack.storageZone;
+      return StatefulBuilder(
+        builder: (ctx, setSheetState) => OxwaldDesignScope(
+          child: _ProductDetailSheetBody(
+            repo: repo,
+            productId: initialStack.productId,
+            storageZone: selectedZone,
+            fallbackStack: initialStack,
+            onZoneChanged: (zone) => setSheetState(() => selectedZone = zone),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+Future<void> _showRenameProductDialog(
+  BuildContext context,
+  FoodRepository repo,
+  CatalogProductModel product,
+) async {
+  final titleController = TextEditingController(text: product.title);
+  String? titleError;
+
+  await showDialog<void>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setDialogState) => AlertDialog(
+        title: const Text('Название продукта'),
+        content: TextField(
+          key: const Key('rename-product-title-field'),
+          controller: titleController,
+          autofocus: true,
+          onChanged: (_) {
+            if (titleError != null) {
+              setDialogState(() => titleError = null);
+            }
+          },
+          decoration: InputDecoration(
+            labelText: 'Название',
+            errorText: titleError,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            key: const Key('rename-product-save'),
+            onPressed: () async {
+              final title = titleController.text.trim();
+              if (!isValidProductTitle(title)) {
+                setDialogState(() {
+                  titleError = 'Введите название, а не только цифры';
+                });
+                return;
+              }
+              await repo.renameProduct(productId: product.id, title: title);
+              if (dialogContext.mounted) {
+                Navigator.of(dialogContext).pop();
+              }
+            },
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
     ),
   );
 }
 
 class _ProductDetailSheetBody extends StatelessWidget {
   final FoodRepository repo;
-  final String stackKey;
+  final String productId;
+  final StorageZoneType storageZone;
   final ProductStack fallbackStack;
+  final ValueChanged<StorageZoneType> onZoneChanged;
 
   const _ProductDetailSheetBody({
     required this.repo,
-    required this.stackKey,
+    required this.productId,
+    required this.storageZone,
     required this.fallbackStack,
+    required this.onZoneChanged,
   });
 
   @override
@@ -39,8 +109,11 @@ class _ProductDetailSheetBody extends StatelessWidget {
     return AnimatedBuilder(
       animation: repo,
       builder: (context, _) {
-        final liveStack =
-            repo.allStacks.where((s) => s.stackKey == stackKey).firstOrNull;
+        final liveStack = repo.allStacks
+            .where(
+              (s) => s.productId == productId && s.storageZone == storageZone,
+            )
+            .firstOrNull;
 
         if (liveStack == null) {
           return Padding(
@@ -48,13 +121,19 @@ class _ProductDetailSheetBody extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.check_circle_outline_rounded,
-                    color: OxwaldColors.mintCyan, size: 42),
+                const Icon(
+                  Icons.check_circle_outline_rounded,
+                  color: OxwaldColors.mintCyan,
+                  size: 42,
+                ),
                 const SizedBox(height: 10),
                 Text(
                   'Все единицы «${fallbackStack.product.title}» в этой зоне завершены',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 const SizedBox(height: 16),
                 FilledButton(
@@ -67,7 +146,8 @@ class _ProductDetailSheetBody extends StatelessWidget {
         }
 
         final prod = liveStack.product;
-        final hasNutrition = prod.kcal100g > 0 ||
+        final hasNutrition =
+            prod.kcal100g > 0 ||
             prod.proteins100g > 0 ||
             prod.fats100g > 0 ||
             prod.carbs100g > 0;
@@ -107,13 +187,32 @@ class _ProductDetailSheetBody extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          prod.displayName,
-                          style: const TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w800,
-                            color: OxwaldColors.textPrimary,
-                          ),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                prod.displayName,
+                                style: const TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w800,
+                                  color: OxwaldColors.textPrimary,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              key: const Key('edit-product-title'),
+                              tooltip: 'Редактировать название',
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(
+                                Icons.edit_rounded,
+                                size: 20,
+                                color: OxwaldColors.textSecondary,
+                              ),
+                              onPressed: () =>
+                                  _showRenameProductDialog(context, repo, prod),
+                            ),
+                          ],
                         ),
                         if (prod.brand.isNotEmpty)
                           Padding(
@@ -142,7 +241,8 @@ class _ProductDetailSheetBody extends StatelessWidget {
                               ),
                             if (prod.nutriscore.isNotEmpty)
                               _InfoPill(
-                                label: 'Nutri-Score ${prod.nutriscore.toUpperCase()}',
+                                label:
+                                    'Nutri-Score ${prod.nutriscore.toUpperCase()}',
                                 color: _nutriColor(prod.nutriscore),
                               ),
                           ],
@@ -154,13 +254,10 @@ class _ProductDetailSheetBody extends StatelessWidget {
               ),
               const SizedBox(height: 16),
               if (hasNutrition) ...[
-                Container(
+                design.OxwaldCard(
+                  variant: design.OxwaldCardVariant.inset,
                   padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: OxwaldColors.surfaceElevated,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: OxwaldColors.borderViolet),
-                  ),
+                  borderRadius: BorderRadius.circular(16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -205,7 +302,10 @@ class _ProductDetailSheetBody extends StatelessWidget {
               ],
               // Freeze policy info
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
                   color: OxwaldColors.surfaceElevated,
                   borderRadius: BorderRadius.circular(14),
@@ -216,14 +316,14 @@ class _ProductDetailSheetBody extends StatelessWidget {
                       prod.freezePolicy == FreezePolicyType.forbidden
                           ? Icons.block_rounded
                           : prod.freezePolicy == FreezePolicyType.warnQuality
-                              ? Icons.ac_unit_rounded
-                              : Icons.ac_unit_rounded,
+                          ? Icons.ac_unit_rounded
+                          : Icons.ac_unit_rounded,
                       size: 18,
                       color: prod.freezePolicy == FreezePolicyType.forbidden
                           ? OxwaldColors.roseUrgent
                           : prod.freezePolicy == FreezePolicyType.warnQuality
-                              ? OxwaldColors.amberWarning
-                              : OxwaldColors.mintCyan,
+                          ? OxwaldColors.amberWarning
+                          : OxwaldColors.mintCyan,
                     ),
                     const SizedBox(width: 10),
                     Expanded(
@@ -258,6 +358,7 @@ class _ProductDetailSheetBody extends StatelessWidget {
                     index: idx + 1,
                     unit: unit,
                     repo: repo,
+                    onMoved: onZoneChanged,
                   ),
                 );
               }),
@@ -288,12 +389,50 @@ class _UnitTile extends StatelessWidget {
   final int index;
   final InventoryUnitModel unit;
   final FoodRepository repo;
+  final ValueChanged<StorageZoneType> onMoved;
 
   const _UnitTile({
     required this.index,
     required this.unit,
     required this.repo,
+    required this.onMoved,
   });
+
+  Future<void> _moveTo(BuildContext context, StorageZoneType target) async {
+    if (target == StorageZoneType.freezer) {
+      final moved = await showFreezePolicyFlow(
+        context: context,
+        repo: repo,
+        unit: unit,
+      );
+      if (moved) onMoved(target);
+      return;
+    }
+    await repo.moveUnitToZone(unit, target);
+    onMoved(target);
+  }
+
+  IconData _zoneIcon(StorageZoneType zone) {
+    switch (zone) {
+      case StorageZoneType.fridge:
+        return Icons.kitchen_rounded;
+      case StorageZoneType.pantry:
+        return Icons.shelves;
+      case StorageZoneType.freezer:
+        return Icons.ac_unit_rounded;
+    }
+  }
+
+  String _moveLabel(StorageZoneType zone) {
+    switch (zone) {
+      case StorageZoneType.fridge:
+        return 'В холодильник';
+      case StorageZoneType.pantry:
+        return 'На полку';
+      case StorageZoneType.freezer:
+        return 'Морозилка';
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -338,8 +477,11 @@ class _UnitTile extends StatelessWidget {
               IconButton(
                 visualDensity: VisualDensity.compact,
                 tooltip: 'Изменить срок годности',
-                icon: const Icon(Icons.edit_calendar_rounded,
-                    size: 18, color: OxwaldColors.textSecondary),
+                icon: const Icon(
+                  Icons.edit_calendar_rounded,
+                  size: 18,
+                  color: OxwaldColors.textSecondary,
+                ),
                 onPressed: () async {
                   final picked = await showDatePicker(
                     context: context,
@@ -361,14 +503,21 @@ class _UnitTile extends StatelessWidget {
           Text(
             'Годен до: ${OxwaldColors.formatShortDateRu(unit.effectiveExpiresAt)} '
             '(${OxwaldColors.formatRemainingRu(unit.effectiveExpiresAt)})',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color),
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
           ),
           if (unit.isOpened)
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(
                 'После вскрытия: ${unit.afterOpenHours} ч (закрытый срок: ${OxwaldColors.formatNumericDate(unit.sealedExpiresAt)})',
-                style: const TextStyle(fontSize: 11, color: OxwaldColors.textMuted),
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: OxwaldColors.textMuted,
+                ),
               ),
             ),
           if (unit.serialCode.isNotEmpty)
@@ -402,35 +551,32 @@ class _UnitTile extends StatelessWidget {
                   color: OxwaldColors.textSecondary,
                   onTap: () => repo.unopenUnit(unit),
                 ),
-              if (unit.storageZone != StorageZoneType.freezer)
-                _ActionChipButton(
-                  icon: Icons.ac_unit_rounded,
-                  label: 'Морозилка',
-                  color: OxwaldColors.electricBlue,
-                  onTap: () => showFreezePolicyFlow(
-                    context: context,
-                    repo: repo,
-                    unit: unit,
+              for (final target in StorageZoneType.values)
+                if (target != unit.storageZone)
+                  _ActionChipButton(
+                    key: Key('move-${unit.id}-to-${target.name}'),
+                    icon: _zoneIcon(target),
+                    label: _moveLabel(target),
+                    color: OxwaldColors.electricBlue,
+                    onTap: () => _moveTo(context, target),
                   ),
-                )
-              else
-                _ActionChipButton(
-                  icon: Icons.kitchen_rounded,
-                  label: 'В холодильник',
-                  color: OxwaldColors.electricBlue,
-                  onTap: () => repo.moveUnitToZone(unit, StorageZoneType.fridge),
-                ),
               _ActionChipButton(
                 icon: Icons.check_rounded,
                 label: 'Закончился',
                 color: OxwaldColors.mintCyan,
-                onTap: () => repo.completeUnit(unit, targetStatus: UnitStatusType.consumed),
+                onTap: () => repo.completeUnit(
+                  unit,
+                  targetStatus: UnitStatusType.consumed,
+                ),
               ),
               _ActionChipButton(
                 icon: Icons.delete_outline_rounded,
                 label: 'Выбросить',
                 color: OxwaldColors.roseUrgent,
-                onTap: () => repo.completeUnit(unit, targetStatus: UnitStatusType.discarded),
+                onTap: () => repo.completeUnit(
+                  unit,
+                  targetStatus: UnitStatusType.discarded,
+                ),
               ),
             ],
           ),
@@ -457,7 +603,11 @@ class _InfoPill extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color),
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: color,
+        ),
       ),
     );
   }
@@ -480,7 +630,11 @@ class _NutrientCell extends StatelessWidget {
       children: [
         Text(
           value,
-          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: color),
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w800,
+            color: color,
+          ),
         ),
         const SizedBox(height: 2),
         Text(
@@ -499,6 +653,7 @@ class _ActionChipButton extends StatelessWidget {
   final VoidCallback onTap;
 
   const _ActionChipButton({
+    super.key,
     required this.icon,
     required this.label,
     required this.color,
@@ -524,7 +679,11 @@ class _ActionChipButton extends StatelessWidget {
             const SizedBox(width: 5),
             Text(
               label,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
             ),
           ],
         ),

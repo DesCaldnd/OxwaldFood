@@ -237,7 +237,7 @@ func (s *Server) handleShareToggle(w http.ResponseWriter, r *http.Request, token
 		}
 	}
 
-	updated, err := s.store.SetShoppingItemChecked(r.Context(), target.Id, desired, time.Now().Unix())
+	updated, err := s.store.SetSharedShoppingItemChecked(r.Context(), token, target.Id, desired, time.Now().Unix())
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "failed to update item"})

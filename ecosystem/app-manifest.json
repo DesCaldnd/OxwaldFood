@@ -1,0 +1,65 @@
+{
+  "appId": "oxwald.food",
+  "tier": "APP_TIER_ECOSYSTEM",
+  "name": "OxwaldFood",
+  "description": "Учёт продуктов, сроков годности и списков покупок в личном и семейном пространствах OxwaldPass.",
+  "accentHex": "#52E5C4",
+  "platforms": ["DEVICE_PLATFORM_ANDROID"],
+  "androidPackage": "ru.oxwald.food",
+  "uriScheme": "oxwald-food",
+  "emittedEvents": [
+    {
+      "eventType": "food.item_expiring",
+      "description": "Срок годности единицы продукта истекает или уже истёк.",
+      "payloadSchemaJson": "{\"type\":\"object\",\"required\":[\"unit_id\",\"product_id\",\"title\",\"quantity_label\",\"effective_expires_at_unix\",\"status\",\"scope\"],\"properties\":{\"unit_id\":{\"type\":\"string\"},\"product_id\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"quantity_label\":{\"type\":\"string\"},\"effective_expires_at_unix\":{\"type\":\"integer\",\"format\":\"int64\"},\"status\":{\"type\":\"string\"},\"scope\":{\"type\":\"object\",\"required\":[\"type\",\"scope_id\"],\"properties\":{\"type\":{\"type\":\"string\",\"enum\":[\"USER\",\"FAMILY\"]},\"scope_id\":{\"type\":\"string\"}}}}}"
+    },
+    {
+      "eventType": "food.item_depleted",
+      "description": "Единица продукта потреблена или списана.",
+      "payloadSchemaJson": "{\"type\":\"object\",\"required\":[\"unit_id\",\"product_id\",\"title\",\"quantity_label\",\"effective_expires_at_unix\",\"status\",\"scope\"],\"properties\":{\"unit_id\":{\"type\":\"string\"},\"product_id\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"quantity_label\":{\"type\":\"string\"},\"effective_expires_at_unix\":{\"type\":\"integer\",\"format\":\"int64\"},\"status\":{\"type\":\"string\"},\"scope\":{\"type\":\"object\",\"required\":[\"type\",\"scope_id\"],\"properties\":{\"type\":{\"type\":\"string\",\"enum\":[\"USER\",\"FAMILY\"]},\"scope_id\":{\"type\":\"string\"}}}}}"
+    }
+  ],
+  "supportedActions": [
+    {
+      "actionId": "food.shopping.add",
+      "title": "Добавить в список покупок",
+      "description": "Добавляет продукт в существующий список покупок активного личного или семейного контекста.",
+      "payloadSchemaJson": "{\"type\":\"object\",\"required\":[\"title\"],\"properties\":{\"title\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":200},\"list_id\":{\"type\":\"string\",\"default\":\"default-weekly-list\",\"maxLength\":192},\"quantity_label\":{\"type\":\"string\",\"maxLength\":80},\"account_id\":{\"type\":\"string\",\"maxLength\":192},\"scope_id\":{\"type\":\"string\",\"maxLength\":192},\"scope_type\":{\"type\":\"string\",\"enum\":[\"USER\",\"FAMILY\",\"OFFLINE\"]},\"scope\":{\"type\":\"object\",\"required\":[\"type\",\"scope_id\"],\"properties\":{\"type\":{\"type\":\"string\",\"enum\":[\"USER\",\"FAMILY\",\"OFFLINE\"]},\"scope_id\":{\"type\":\"string\",\"maxLength\":192}}}}}"
+    },
+    {
+      "actionId": "food.scan_barcode",
+      "title": "Сканировать штрихкод",
+      "description": "Открывает сканер в активном контексте и при наличии передаёт штрихкод для разрешения.",
+      "payloadSchemaJson": "{\"type\":\"object\",\"properties\":{\"barcode\":{\"type\":\"string\",\"maxLength\":512},\"account_id\":{\"type\":\"string\",\"maxLength\":192},\"scope_id\":{\"type\":\"string\",\"maxLength\":192},\"scope_type\":{\"type\":\"string\",\"enum\":[\"USER\",\"FAMILY\",\"OFFLINE\"]},\"family_id\":{\"type\":\"string\",\"maxLength\":192},\"scope\":{\"type\":\"object\",\"required\":[\"type\",\"scope_id\"],\"properties\":{\"type\":{\"type\":\"string\",\"enum\":[\"USER\",\"FAMILY\",\"OFFLINE\"]},\"scope_id\":{\"type\":\"string\",\"maxLength\":192}}}}}"
+    }
+  ],
+  "pulseViewSpec": {
+    "primaryMetrics": [
+      {
+        "metricKey": "food.units_consumed",
+        "title": "Потреблено единиц",
+        "unit": "шт",
+        "chartType": "bar"
+      },
+      {
+        "metricKey": "food.units_wasted",
+        "title": "Списано единиц",
+        "unit": "шт",
+        "chartType": "bar"
+      },
+      {
+        "metricKey": "food.scans_completed",
+        "title": "Завершено сканирований",
+        "unit": "сканирований",
+        "chartType": "bar"
+      },
+      {
+        "metricKey": "food.estimated_saved_rub",
+        "title": "Оценочная экономия",
+        "unit": "₽",
+        "chartType": "line"
+      }
+    ],
+    "summaryTemplate": "Потреблено: {{food.units_consumed}} · списано: {{food.units_wasted}} · сканирований: {{food.scans_completed}}"
+  }
+}

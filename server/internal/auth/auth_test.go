@@ -1,120 +1,109 @@
-package auth
+package auth_test
 
 import (
 	"context"
 	"testing"
 	"time"
 
-	"github.com/oxwald/oxwaldfood/server/internal/store"
-	"github.com/oxwald/oxwaldfood/server/internal/store/storetest"
+	oxauth "github.com/DesCaldnd/OxwaldApi/go/auth"
+	idv1 "github.com/DesCaldnd/OxwaldApi/go/gen/oxwald/id/v1"
+	oxtesting "github.com/DesCaldnd/OxwaldApi/go/testing"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
-func TestArgon2idHashAndVerify(t *testing.T) {
-	hash, err := HashPassword("super-secret-pass-123")
+const foodMethod = "/oxwaldfood.v1.InventoryService/ListUnits"
+
+func token(t *testing.T, fake *oxtesting.FakeJWKS, aud, iss, tier string, exp time.Time) string {
+	t.Helper()
+	raw, err := fake.SignTokenWithClaims(map[string]any{
+		"sub": "user-a", "did": "device-a", "sid": "session-a",
+		"aud": aud, "iss": iss, "app_tier": tier,
+		"iat": time.Now().Add(-time.Minute).Unix(), "exp": exp.Unix(),
+	})
 	if err != nil {
-		t.Fatalf("hash failed: %v", err)
+		t.Fatal(err)
 	}
-	if err := ValidateArgon2Hash(hash); err != nil {
-		t.Fatalf("validate failed: %v", err)
-	}
-	if !VerifyPassword("super-secret-pass-123", hash) {
-		t.Fatal("expected valid password to verify")
-	}
-	if VerifyPassword("wrong-password", hash) {
-		t.Fatal("expected wrong password to fail verification")
-	}
+	return raw
 }
 
-func TestRateLimiter(t *testing.T) {
-	rl := NewRateLimiter(5, 15*time.Minute)
-	base := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-
-	for i := 0; i < 5; i++ {
-		if !rl.Allow("1.2.3.4", base.Add(time.Duration(i)*time.Second)) {
-			t.Fatalf("expected attempt %d to be allowed", i+1)
+func TestFoodJWTJWKSAndRevocation(t *testing.T) {
+	fake := oxtesting.NewFakeJWKS()
+	defer fake.Close()
+	keys := oxauth.NewJWKSProvider(fake.URL(), oxauth.WithRefreshInterval(0))
+	if err := keys.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer keys.Close()
+	revocations := oxauth.NewRevocationCache()
+	verifier := oxauth.NewVerifier(keys, oxauth.WithIssuer("https://oxwald.ru/pass"),
+		oxauth.WithAudience("oxwald.food"), oxauth.WithRevocationCache(revocations))
+	interceptor := oxauth.UnaryServerInterceptor(verifier, oxauth.RequireTier(oxauth.TierEcosystem))
+	called := false
+	handler := func(ctx context.Context, _ any) (any, error) {
+		called = true
+		p, ok := oxauth.FromContext(ctx)
+		if !ok || p.UserID != "user-a" {
+			t.Fatal("missing verified AuthPrincipal")
 		}
-		rl.RecordFailure("1.2.3.4", base.Add(time.Duration(i)*time.Second))
+		return "ok", nil
+	}
+	invoke := func(raw string) error {
+		called = false
+		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+raw))
+		_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{FullMethod: foodMethod}, handler)
+		return err
 	}
 
-	if rl.Allow("1.2.3.4", base.Add(5*time.Minute)) {
-		t.Fatal("expected 6th attempt within 15m window to be blocked")
+	valid := token(t, fake, "oxwald.food", fake.Issuer(), "ECOSYSTEM", time.Now().Add(time.Hour))
+	if err := invoke(valid); err != nil || !called {
+		t.Fatalf("valid token rejected: %v", err)
 	}
-	// Different IP is unaffected
-	if !rl.Allow("5.6.7.8", base.Add(5*time.Minute)) {
-		t.Fatal("expected other IP to be allowed")
-	}
-	// After 15m window expires, allowed again
-	if !rl.Allow("1.2.3.4", base.Add(16*time.Minute)) {
-		t.Fatal("expected attempt after window to be allowed")
-	}
-}
-
-func TestUnaryInterceptor(t *testing.T) {
-	st := storetest.Open(t)
-	hash, _ := HashPassword("pass")
-	mgr := NewManager(st, hash, []byte("0123456789abcdef0123456789abcdef"))
-	interceptor := mgr.UnaryInterceptor()
-
-	okHandler := func(ctx context.Context, req any) (any, error) {
-		id, _ := DeviceIDFromContext(ctx)
-		return id, nil
-	}
-
-	// Unauthenticated methods (with and without /food prefix) must pass
-	for _, m := range []string{
-		"/oxwaldfood.v1.AuthService/LoginWithPassword",
-		"/food/oxwaldfood.v1.AuthService/LoginWithPassword",
-		"/oxwaldfood.v1.AuthService/PairDevice",
-		"/food/oxwaldfood.v1.AuthService/RefreshToken",
+	for _, tc := range []struct {
+		name, aud, iss, tier string
+		exp                  time.Time
+		want                 codes.Code
+	}{
+		{"wrong audience", "other.app", fake.Issuer(), "ECOSYSTEM", time.Now().Add(time.Hour), codes.Unauthenticated},
+		{"wrong issuer", "oxwald.food", "https://attacker.invalid", "ECOSYSTEM", time.Now().Add(time.Hour), codes.Unauthenticated},
+		{"external tier", "oxwald.food", fake.Issuer(), "EXTERNAL", time.Now().Add(time.Hour), codes.PermissionDenied},
+		{"expired", "oxwald.food", fake.Issuer(), "ECOSYSTEM", time.Now().Add(-time.Hour), codes.Unauthenticated},
 	} {
-		if _, err := interceptor(context.Background(), nil, &grpc.UnaryServerInfo{FullMethod: m}, okHandler); err != nil {
-			t.Fatalf("expected public method %s to pass, got %v", m, err)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			if err := invoke(token(t, fake, tc.aud, tc.iss, tc.tier, tc.exp)); status.Code(err) != tc.want || called {
+				t.Fatalf("got %v called=%v want=%s", err, called, tc.want)
+			}
+		})
 	}
-
-	// Protected method without token fails with Unauthenticated
-	_, err := interceptor(context.Background(), nil, &grpc.UnaryServerInfo{FullMethod: "/oxwaldfood.v1.InventoryService/ListUnits"}, okHandler)
+	_, err := interceptor(context.Background(), nil, &grpc.UnaryServerInfo{FullMethod: foodMethod}, handler)
 	if status.Code(err) != codes.Unauthenticated {
-		t.Fatalf("expected Unauthenticated, got %v", err)
+		t.Fatalf("missing token: %v", err)
 	}
 
-	// Create active device & valid token
-	now := time.Now()
-	devID := "dev-test-1"
-	if err := st.CreateDevice(context.Background(), store.Device{
-		ID:               devID,
-		Name:             "Pixel",
-		RefreshTokenHash: SHA256Hex("refresh-1"),
-		CreatedAtUnix:    now.Unix(),
-		LastSeenAtUnix:   now.Unix(),
-		ExpiresAtUnix:    now.Add(24 * time.Hour).Unix(),
-	}); err != nil {
-		t.Fatalf("create device: %v", err)
+	revocations.ApplyEvent(&idv1.RevocationEvent{Kind: idv1.RevocationKind_REVOCATION_KIND_USER, UserId: "user-a"})
+	if err := invoke(valid); status.Code(err) != codes.Unauthenticated || called {
+		t.Fatalf("explicit user revocation was not enforced: %v", err)
 	}
+}
 
-	tok, _, err := mgr.IssueAccessToken(devID)
-	if err != nil {
-		t.Fatalf("issue token: %v", err)
+func TestJWKSRotationAndUnknownKey(t *testing.T) {
+	fake := oxtesting.NewFakeJWKS()
+	defer fake.Close()
+	keys := oxauth.NewJWKSProvider(fake.URL(), oxauth.WithRefreshInterval(0), oxauth.WithMinRefreshCooldown(0))
+	if err := keys.Start(context.Background()); err != nil {
+		t.Fatal(err)
 	}
-	authedCtx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+tok))
-	res, err := interceptor(authedCtx, nil, &grpc.UnaryServerInfo{FullMethod: "/oxwaldfood.v1.InventoryService/ListUnits"}, okHandler)
-	if err != nil {
-		t.Fatalf("expected authed call to succeed, got %v", err)
+	defer keys.Close()
+	verifier := oxauth.NewVerifier(keys, oxauth.WithAudience("oxwald.food"))
+	oldToken := token(t, fake, "oxwald.food", fake.Issuer(), "ECOSYSTEM", time.Now().Add(time.Hour))
+	fake.RotateKey()
+	newToken := token(t, fake, "oxwald.food", fake.Issuer(), "ECOSYSTEM", time.Now().Add(time.Hour))
+	if _, err := verifier.Verify(context.Background(), newToken); err != nil {
+		t.Fatalf("unknown kid did not refresh JWKS: %v", err)
 	}
-	if res.(string) != devID {
-		t.Fatalf("expected deviceID %q in context, got %q", devID, res)
-	}
-
-	// Revoke device -> token must immediately be rejected
-	if err := st.RevokeDevice(context.Background(), devID, now.Unix()); err != nil {
-		t.Fatalf("revoke device: %v", err)
-	}
-	_, err = interceptor(authedCtx, nil, &grpc.UnaryServerInfo{FullMethod: "/oxwaldfood.v1.InventoryService/ListUnits"}, okHandler)
-	if status.Code(err) != codes.Unauthenticated {
-		t.Fatalf("expected Unauthenticated after revocation, got %v", err)
+	if _, err := verifier.Verify(context.Background(), oldToken); err != nil {
+		t.Fatalf("published old key must remain valid: %v", err)
 	}
 }

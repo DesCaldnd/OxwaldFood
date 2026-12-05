@@ -1,17 +1,21 @@
-# oxwaldfood
+# OxwaldFood mobile
 
-A new Flutter project.
+Android-клиент OxwaldFood на Flutter: локальный учёт продуктов и сроков годности, сканирование, списки покупок и синхронизация с сервером.
 
-## Getting Started
+## Проверки
 
-This project is a starting point for a Flutter application.
+```bash
+flutter pub get --enforce-lockfile
+flutter analyze --no-pub
+flutter test --no-pub
+```
 
-A few resources to get you started if this is your first Flutter project:
+Release-версия и Android `versionCode` задаются одним полем `version: x.y.z+N` в `pubspec.yaml`. Сборка release требует Android signing config; параметры и безопасный CI описаны в [../docs/release.md](../docs/release.md).
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+## OxwaldPass
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Аутентификация делегирована OxwaldPass через OAuth 2.0 Authorization Code с PKCE и Device Authorization Grant. Приложение использует client ID `oxwald.food`, scopes `openid profile email`, Android redirect `oxwald-sso://android` и не имеет отдельного локального мастер-пароля. Доступ к API проверяется сервером по OxwaldPass JWT и группам.
+
+## Сторонние компоненты
+
+Vendored generated protobuf stubs и тестовые шрифты перечислены в [../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Отсутствие upstream `LICENSE` у OxwaldApi/OxwaldDesign зафиксировано как факт без присвоения им лицензии. Apache-2.0 относится только к Food; upstream-репозитории этим проектом не изменяются.

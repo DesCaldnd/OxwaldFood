@@ -7,135 +7,29 @@ import (
 	"time"
 
 	pb "github.com/oxwald/oxwaldfood/server/gen/oxwaldfood/v1"
-	"github.com/oxwald/oxwaldfood/server/internal/auth"
+	"github.com/oxwald/oxwaldfood/server/internal/store"
 	"github.com/oxwald/oxwaldfood/server/internal/store/storetest"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
 func TestSeedDataAndIdempotency(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := context.Background()
-
-	// Re-run seed to verify idempotency
 	if err := st.Seed(ctx); err != nil {
 		t.Fatalf("second seed failed: %v", err)
 	}
-
 	cats, err := st.ListCategories(ctx)
-	if err != nil {
-		t.Fatalf("list categories: %v", err)
+	if err != nil || len(cats) < 18 {
+		t.Fatalf("categories=%d err=%v", len(cats), err)
 	}
-	if len(cats) < 18 {
-		t.Fatalf("expected at least 18 seeded categories, got %d", len(cats))
-	}
-
 	prods, err := st.ListCatalogProducts(ctx, 0)
-	if err != nil {
-		t.Fatalf("list products: %v", err)
+	if err != nil || len(prods) < 40 {
+		t.Fatalf("products=%d err=%v", len(prods), err)
 	}
-	if len(prods) < 40 {
-		t.Fatalf("expected at least 40 seeded products, got %d", len(prods))
-	}
-
-	lists, err := st.ListShoppingLists(ctx, "https://oxwald.ru/food")
-	if err != nil {
-		t.Fatalf("list shopping lists: %v", err)
-	}
-	if len(lists) != 1 || lists[0].Title != "Еженедельная закупка" || lists[0].ReminderDaysMask != 64 || lists[0].ReminderTime != "11:00" {
-		t.Fatalf("unexpected seeded shopping lists: %+v", lists)
-	}
-}
-
-func TestAuthService_FullLifecycleAndRateLimit(t *testing.T) {
-	st := storetest.Open(t)
-	hash, err := auth.HashPassword("owner-secret-99")
-	if err != nil {
-		t.Fatalf("hash: %v", err)
-	}
-	authMgr := auth.NewManager(st, hash, []byte("0123456789abcdef0123456789abcdef"))
-	svc := NewAuthService(st, authMgr)
-
-	ctxIP1 := metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-real-ip", "10.0.0.1"))
-	ctxIP2 := metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-real-ip", "10.0.0.2"))
-
-	// 5 wrong passwords lock out IP1
-	for i := 0; i < 5; i++ {
-		_, err := svc.LoginWithPassword(ctxIP1, &pb.LoginWithPasswordRequest{Password: "wrong", DeviceName: "Phone"})
-		if status.Code(err) != codes.Unauthenticated {
-			t.Fatalf("attempt %d: expected Unauthenticated, got %v", i+1, err)
-		}
-	}
-	_, err = svc.LoginWithPassword(ctxIP1, &pb.LoginWithPasswordRequest{Password: "owner-secret-99", DeviceName: "Phone"})
-	if status.Code(err) != codes.ResourceExhausted {
-		t.Fatalf("expected ResourceExhausted after 5 failures, got %v", err)
-	}
-
-	// Login from IP2 succeeds
-	loginResp, err := svc.LoginWithPassword(ctxIP2, &pb.LoginWithPasswordRequest{Password: "owner-secret-99", DeviceName: "iPhone 16"})
-	if err != nil {
-		t.Fatalf("login failed: %v", err)
-	}
-	if loginResp.AccessToken == "" || loginResp.RefreshToken == "" || loginResp.DeviceId == "" {
-		t.Fatalf("incomplete login response: %+v", loginResp)
-	}
-
-	// Create pairing code as device 1
-	authedCtx := auth.ContextWithDeviceID(ctxIP2, loginResp.DeviceId)
-	pairCodeResp, err := svc.CreatePairingCode(authedCtx, &pb.CreatePairingCodeRequest{})
-	if err != nil {
-		t.Fatalf("create pairing code: %v", err)
-	}
-	if len(pairCodeResp.PairingCode) != 8 {
-		t.Fatalf("expected 8-char pairing code, got %q", pairCodeResp.PairingCode)
-	}
-
-	// Pair device 2 using the code
-	pairResp, err := svc.PairDevice(ctxIP2, &pb.PairDeviceRequest{PairingCode: pairCodeResp.PairingCode, DeviceName: "Pixel 9"})
-	if err != nil {
-		t.Fatalf("pair device: %v", err)
-	}
-	if pairResp.DeviceId == loginResp.DeviceId {
-		t.Fatal("expected distinct device ID for paired device")
-	}
-
-	// Reusing the same pairing code must fail (strictly one-time)
-	_, err = svc.PairDevice(ctxIP2, &pb.PairDeviceRequest{PairingCode: pairCodeResp.PairingCode, DeviceName: "Replay"})
-	if status.Code(err) != codes.Unauthenticated {
-		t.Fatalf("expected Unauthenticated on pairing replay, got %v", err)
-	}
-
-	// Refresh token rotation
-	refResp, err := svc.RefreshToken(ctxIP2, &pb.RefreshTokenRequest{RefreshToken: pairResp.RefreshToken})
-	if err != nil {
-		t.Fatalf("refresh token failed: %v", err)
-	}
-	if refResp.RefreshToken == pairResp.RefreshToken {
-		t.Fatal("expected refresh token to rotate")
-	}
-	// Old refresh token no longer works
-	_, err = svc.RefreshToken(ctxIP2, &pb.RefreshTokenRequest{RefreshToken: pairResp.RefreshToken})
-	if status.Code(err) != codes.Unauthenticated {
-		t.Fatalf("expected old refresh token to be rejected, got %v", err)
-	}
-
-	// List devices shows both, marks current
-	listResp, err := svc.ListDevices(authedCtx, &pb.ListDevicesRequest{})
-	if err != nil {
-		t.Fatalf("list devices: %v", err)
-	}
-	if len(listResp.Devices) != 2 {
-		t.Fatalf("expected 2 active devices, got %d", len(listResp.Devices))
-	}
-
-	// Revoke device 2 -> its new refresh token stops working
-	if _, err := svc.RevokeDevice(authedCtx, &pb.RevokeDeviceRequest{DeviceId: pairResp.DeviceId}); err != nil {
-		t.Fatalf("revoke device: %v", err)
-	}
-	_, err = svc.RefreshToken(ctxIP2, &pb.RefreshTokenRequest{RefreshToken: refResp.RefreshToken})
-	if status.Code(err) != codes.Unauthenticated {
-		t.Fatalf("expected revoked device refresh to fail, got %v", err)
+	lists, err := st.ListShoppingLists(ctx, store.Scope{Type: pb.DataScopeType_DATA_SCOPE_TYPE_USER, ID: "nobody"}, "")
+	if err != nil || len(lists) != 0 {
+		t.Fatalf("global list seed is forbidden: %+v err=%v", lists, err)
 	}
 }
 
@@ -232,15 +126,16 @@ func TestCatalogService_ChestnyZnakAndWeighted(t *testing.T) {
 
 func TestInventoryService_FEFO_AfterOpenMath_And_FreezePolicies(t *testing.T) {
 	st := storetest.Open(t)
-	ctx := context.Background()
+	ctx := userContext("inventory-test-user")
+	catalogCtx := context.Background()
 	catSvc := NewCatalogService(st, nil, nil, true)
-	invSvc := NewInventoryService(st, "https://oxwald.ru/food")
+	invSvc := NewInventoryService(st, "https://oxwald.ru/food", NewScopeAuthorizer(nil))
 
 	fixedNow := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	invSvc.nowFunc = func() time.Time { return fixedNow }
 
 	// Create milk (WARN_QUALITY, after_open_hours=72, freezer=60d)
-	milk, err := catSvc.UpsertCatalogProduct(ctx, &pb.UpsertCatalogProductRequest{
+	milk, err := catSvc.UpsertCatalogProduct(catalogCtx, &pb.UpsertCatalogProductRequest{
 		Gtin:       "4601111111111",
 		Title:      "Молоко Домик",
 		CategoryId: "cat-milk-cream",
@@ -399,8 +294,182 @@ func TestInventoryService_FEFO_AfterOpenMath_And_FreezePolicies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sync snapshot: %v", err)
 	}
-	if len(snap.Units) < 5 || len(snap.Categories) < 18 || len(snap.CatalogProducts) < 40 || len(snap.ShoppingLists) < 1 || snap.ServerTimeUnix != fixedNow.Unix() {
+	if len(snap.Units) < 5 || len(snap.Categories) < 18 || len(snap.CatalogProducts) < 40 || len(snap.ShoppingLists) != 0 || snap.ServerTimeUnix != fixedNow.Unix() {
 		t.Fatalf("unexpected snapshot: units=%d cats=%d prods=%d lists=%d time=%d",
 			len(snap.Units), len(snap.Categories), len(snap.CatalogProducts), len(snap.ShoppingLists), snap.ServerTimeUnix)
+	}
+}
+
+func TestSemiFinishedCategoryAndZoneShelfLife(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+
+	cat, err := st.GetCategoryByID(ctx, "cat-semi-finished")
+	if err != nil {
+		t.Fatalf("get semi-finished category: %v", err)
+	}
+	if cat.Slug != "semi_finished" || cat.TitleRu != "Полуфабрикаты" || cat.IconKey != "semi_finished" {
+		t.Fatalf("unexpected semi-finished identity: %+v", cat)
+	}
+	if cat.ExpiryPolicy != pb.ExpiryPolicy_EXPIRY_POLICY_PACKAGE_DATE || cat.FreezePolicy != pb.FreezePolicy_FREEZE_POLICY_ALLOWED || cat.DefaultZone != pb.StorageZone_STORAGE_ZONE_FREEZER {
+		t.Fatalf("unexpected semi-finished policies: %+v", cat)
+	}
+
+	prod := &pb.CatalogProduct{
+		ShelfDaysFridge:  cat.ShelfDaysFridge,
+		ShelfDaysPantry:  cat.ShelfDaysPantry,
+		ShelfDaysFreezer: cat.ShelfDaysFreezer,
+	}
+	for _, tc := range []struct {
+		zone pb.StorageZone
+		want int32
+	}{
+		{zone: pb.StorageZone_STORAGE_ZONE_FRIDGE, want: 3},
+		{zone: pb.StorageZone_STORAGE_ZONE_PANTRY, want: 3},
+		{zone: pb.StorageZone_STORAGE_ZONE_FREEZER, want: 90},
+	} {
+		if got := shelfDaysForZone(prod, tc.zone); got != tc.want {
+			t.Errorf("zone %s: got %d days, want %d", tc.zone, got, tc.want)
+		}
+	}
+}
+
+func TestCatalogServiceRejectsNumericOnlyTitles(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	svc := NewCatalogService(st, nil, nil, true)
+	before, err := st.ListCatalogProducts(ctx, 0)
+	if err != nil {
+		t.Fatalf("list products: %v", err)
+	}
+
+	for _, title := range []string{"123456", "１２３", "3.14"} {
+		_, err := svc.UpsertCatalogProduct(ctx, &pb.UpsertCatalogProductRequest{Title: title})
+		if status.Code(err) != codes.InvalidArgument {
+			t.Errorf("title %q: expected InvalidArgument, got %v", title, err)
+		}
+	}
+
+	created, err := svc.UpsertCatalogProduct(ctx, &pb.UpsertCatalogProductRequest{Title: "365 дней"})
+	if err != nil {
+		t.Fatalf("title with digits and letters must be accepted: %v", err)
+	}
+	if created.Title != "365 дней" {
+		t.Fatalf("unexpected title: %q", created.Title)
+	}
+	after, err := st.ListCatalogProducts(ctx, 0)
+	if err != nil {
+		t.Fatalf("list products after validation: %v", err)
+	}
+	if len(after) != len(before)+1 {
+		t.Fatalf("numeric titles created products: before=%d after=%d", len(before), len(after))
+	}
+}
+
+func TestCatalogServiceRenameByIDPreservesIdentityAndRelations(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	svc := NewCatalogService(st, nil, nil, true)
+
+	gtinProduct, err := svc.UpsertCatalogProduct(ctx, &pb.UpsertCatalogProductRequest{
+		Gtin: "4600000000017", Title: "Пельмени старые", CategoryId: "cat-semi-finished",
+	})
+	if err != nil {
+		t.Fatalf("create GTIN product: %v", err)
+	}
+	weightedProduct, err := svc.UpsertCatalogProduct(ctx, &pb.UpsertCatalogProductRequest{
+		Title: "Весовые пельмени", IsWeighted: true, CategoryId: "cat-semi-finished",
+	})
+	if err != nil {
+		t.Fatalf("create weighted product: %v", err)
+	}
+	localProduct, err := svc.UpsertCatalogProduct(ctx, &pb.UpsertCatalogProductRequest{
+		Title: "Домашние вареники", CategoryId: "cat-semi-finished",
+	})
+	if err != nil {
+		t.Fatalf("create local product: %v", err)
+	}
+	if _, err := svc.BindWeightedCode(ctx, &pb.BindWeightedCodeRequest{PluPrefix: "2298765", ProductId: weightedProduct.Id}); err != nil {
+		t.Fatalf("bind weighted product: %v", err)
+	}
+
+	zones := []pb.StorageZone{
+		pb.StorageZone_STORAGE_ZONE_FRIDGE,
+		pb.StorageZone_STORAGE_ZONE_PANTRY,
+		pb.StorageZone_STORAGE_ZONE_FREEZER,
+	}
+	testScope := store.Scope{Type: pb.DataScopeType_DATA_SCOPE_TYPE_USER, ID: "rename-test-user"}
+	for i, zone := range zones {
+		_, err := st.InsertInventoryUnit(ctx, testScope, &pb.InventoryUnit{
+			Id: "rename-unit-" + string(rune('a'+i)), ProductId: gtinProduct.Id, StorageZone: zone,
+			AddedAtUnix: 1, SealedExpiresAtUnix: 2_000_000_000, EffectiveExpiresAtUnix: 2_000_000_000,
+			Status: pb.UnitStatus_UNIT_STATUS_IN_STOCK, UpdatedAtUnix: 1,
+		})
+		if err != nil {
+			t.Fatalf("insert inventory unit in %s: %v", zone, err)
+		}
+	}
+
+	before, err := st.ListCatalogProducts(ctx, 0)
+	if err != nil {
+		t.Fatalf("list products before rename: %v", err)
+	}
+	for _, tc := range []struct {
+		product *pb.CatalogProduct
+		title   string
+	}{
+		{product: gtinProduct, title: "Пельмени новые"},
+		{product: weightedProduct, title: "Весовые пельмени новые"},
+		{product: localProduct, title: "Домашние вареники новые"},
+	} {
+		id := tc.product.Id
+		renamed, err := svc.UpsertCatalogProduct(ctx, &pb.UpsertCatalogProductRequest{Id: &id, Title: tc.title})
+		if err != nil {
+			t.Fatalf("rename %s: %v", id, err)
+		}
+		if renamed.Id != id || renamed.Title != tc.title || renamed.Gtin != tc.product.Gtin || renamed.IsWeighted != tc.product.IsWeighted || renamed.CategoryId != tc.product.CategoryId {
+			t.Fatalf("rename changed identity or metadata: before=%+v after=%+v", tc.product, renamed)
+		}
+	}
+
+	after, err := st.ListCatalogProducts(ctx, 0)
+	if err != nil {
+		t.Fatalf("list products after rename: %v", err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("rename created duplicates: before=%d after=%d", len(before), len(after))
+	}
+	byGTIN, err := st.GetCatalogProductByGTIN(ctx, gtinProduct.Gtin)
+	if err != nil || byGTIN.Id != gtinProduct.Id || byGTIN.Title != "Пельмени новые" {
+		t.Fatalf("GTIN relation was not preserved: product=%+v err=%v", byGTIN, err)
+	}
+	byPLU, err := st.GetCatalogProductByWeightedPLU(ctx, "2298765")
+	if err != nil || byPLU.Id != weightedProduct.Id || byPLU.Title != "Весовые пельмени новые" {
+		t.Fatalf("weighted relation was not preserved: product=%+v err=%v", byPLU, err)
+	}
+
+	units, err := st.ListInventoryUnits(ctx, testScope, pb.StorageZone_STORAGE_ZONE_UNSPECIFIED, true)
+	if err != nil {
+		t.Fatalf("list inventory after rename: %v", err)
+	}
+	seenZones := make(map[pb.StorageZone]bool)
+	for _, unit := range units {
+		if unit.ProductId == gtinProduct.Id {
+			seenZones[unit.StorageZone] = true
+			if unit.Product.Title != "Пельмени новые" {
+				t.Errorf("inventory unit %s has stale title %q", unit.Id, unit.Product.Title)
+			}
+		}
+	}
+	for _, zone := range zones {
+		if !seenZones[zone] {
+			t.Errorf("inventory relation lost in zone %s", zone)
+		}
+	}
+
+	missingID := "prod-does-not-exist"
+	_, err = svc.UpsertCatalogProduct(ctx, &pb.UpsertCatalogProductRequest{Id: &missingID, Title: "Новое название"})
+	if status.Code(err) != codes.NotFound {
+		t.Fatalf("unknown rename ID: expected NotFound, got %v", err)
 	}
 }

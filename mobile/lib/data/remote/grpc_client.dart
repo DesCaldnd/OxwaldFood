@@ -1,321 +1,262 @@
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:grpc/grpc.dart';
 
+import 'package:oxwaldfood/data/food_data_scope.dart';
 import 'package:oxwaldfood/gen/oxwaldfood/v1/oxwaldfood.pbgrpc.dart' as pb;
 
-abstract class TokenStorage {
-  Future<String?> read(String key);
-  Future<void> write(String key, String value);
-  Future<void> delete(String key);
-}
-
-class SecureTokenStorage implements TokenStorage {
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
-
-  @override
-  Future<String?> read(String key) => _storage.read(key: key);
-
-  @override
-  Future<void> write(String key, String value) => _storage.write(key: key, value: value);
-
-  @override
-  Future<void> delete(String key) => _storage.delete(key: key);
-}
-
-class MemoryTokenStorage implements TokenStorage {
-  final Map<String, String> _map = {};
-
-  @override
-  Future<String?> read(String key) async => _map[key];
-
-  @override
-  Future<void> write(String key, String value) async => _map[key] = value;
-
-  @override
-  Future<void> delete(String key) async => _map.remove(key);
+/// Pass session consumed by Food transport; tokens never enter Food storage.
+abstract interface class FoodPassSession {
+  bool get isOnline;
+  FoodDataScope get selectedScope;
+  Future<CallOptions> authenticatedOptions();
+  Future<void> refresh();
 }
 
 class OxwaldGrpcClient {
-  static const _kAccessToken = 'oxwald_access_token';
-  static const _kRefreshToken = 'oxwald_refresh_token';
-  static const _kDeviceId = 'oxwald_device_id';
-  static const _kHost = 'oxwald_server_host';
-  static const _kPort = 'oxwald_server_port';
-  static const _kUseTls = 'oxwald_server_tls';
+  OxwaldGrpcClient({
+    required FoodPassSession account,
+    String host = 'oxwald.ru',
+    int port = 443,
+  }) : _account = account,
+       _host = host,
+       _port = port;
 
-  final TokenStorage _storage;
-
-  String _host = 'oxwald.ru';
-  int _port = 443;
-  bool _useTls = true;
-
-  String? _accessToken;
-  String? _refreshToken;
-  String? _deviceId;
+  final FoodPassSession _account;
+  final String _host;
+  final int _port;
 
   ClientChannel? _channel;
-  pb.AuthServiceClient? _authClient;
   pb.CatalogServiceClient? _catalogClient;
   pb.InventoryServiceClient? _inventoryClient;
   pb.ShoppingServiceClient? _shoppingClient;
 
-  OxwaldGrpcClient({TokenStorage? storage}) : _storage = storage ?? SecureTokenStorage();
-
   String get host => _host;
-  int get port => _port;
-  bool get useTls => _useTls;
-  String? get deviceId => _deviceId;
-  bool get hasTokens => (_accessToken != null && _accessToken!.isNotEmpty) ||
-      (_refreshToken != null && _refreshToken!.isNotEmpty);
+  bool get isOnline => _account.isOnline;
+  FoodDataScope get scope => _account.selectedScope;
 
   Future<void> init() async {
-    _host = (await _storage.read(_kHost)) ?? 'oxwald.ru';
-    _port = int.tryParse((await _storage.read(_kPort)) ?? '') ?? 443;
-    _useTls = ((await _storage.read(_kUseTls)) ?? 'true') == 'true';
-    _accessToken = await _storage.read(_kAccessToken);
-    _refreshToken = await _storage.read(_kRefreshToken);
-    _deviceId = await _storage.read(_kDeviceId);
-    _rebuildChannel();
-  }
-
-  Future<void> configureServer({
-    required String host,
-    required int port,
-    required bool useTls,
-  }) async {
-    _host = host.trim().isEmpty ? 'oxwald.ru' : host.trim();
-    _port = port;
-    _useTls = useTls;
-    await _storage.write(_kHost, _host);
-    await _storage.write(_kPort, _port.toString());
-    await _storage.write(_kUseTls, _useTls.toString());
-    await _shutdownChannel();
     _rebuildChannel();
   }
 
   void _rebuildChannel() {
-    _channel = ClientChannel(
+    if (_channel != null) return;
+    final channel = ClientChannel(
       _host,
       port: _port,
-      options: ChannelOptions(
-        credentials: _useTls
-            ? const ChannelCredentials.secure()
-            : const ChannelCredentials.insecure(),
-        connectTimeout: const Duration(seconds: 6),
-        connectionTimeout: const Duration(seconds: 8),
+      options: const ChannelOptions(
+        credentials: ChannelCredentials.secure(),
+        connectTimeout: Duration(seconds: 6),
+        connectionTimeout: Duration(seconds: 8),
       ),
     );
-    _authClient = pb.AuthServiceClient(_channel!);
-    _catalogClient = pb.CatalogServiceClient(_channel!);
-    _inventoryClient = pb.InventoryServiceClient(_channel!);
-    _shoppingClient = pb.ShoppingServiceClient(_channel!);
-  }
-
-  Future<void> _shutdownChannel() async {
-    final ch = _channel;
-    _channel = null;
-    if (ch != null) {
-      await ch.shutdown();
-    }
+    _channel = channel;
+    _catalogClient = pb.CatalogServiceClient(channel);
+    _inventoryClient = pb.InventoryServiceClient(channel);
+    _shoppingClient = pb.ShoppingServiceClient(channel);
   }
 
   Future<void> dispose() async {
-    await _shutdownChannel();
+    final channel = _channel;
+    _channel = null;
+    _catalogClient = null;
+    _inventoryClient = null;
+    _shoppingClient = null;
+    await channel?.shutdown();
   }
 
-  CallOptions _authOptions({Duration timeout = const Duration(seconds: 10)}) {
-    final metadata = <String, String>{};
-    if (_accessToken != null && _accessToken!.isNotEmpty) {
-      metadata['authorization'] = 'Bearer $_accessToken';
+  Future<T> _withAuthRetry<T>(
+    Future<T> Function(CallOptions options) action,
+  ) async {
+    if (!_account.isOnline) {
+      throw StateError('OxwaldPass online session required');
     }
-    return CallOptions(metadata: metadata, timeout: timeout);
-  }
-
-  Future<void> _saveAuthResponse(pb.AuthTokenResponse res) async {
-    _accessToken = res.accessToken;
-    _refreshToken = res.refreshToken;
-    _deviceId = res.deviceId;
-    await _storage.write(_kAccessToken, res.accessToken);
-    await _storage.write(_kRefreshToken, res.refreshToken);
-    await _storage.write(_kDeviceId, res.deviceId);
-  }
-
-  Future<void> clearTokens() async {
-    _accessToken = null;
-    _refreshToken = null;
-    _deviceId = null;
-    await _storage.delete(_kAccessToken);
-    await _storage.delete(_kRefreshToken);
-    await _storage.delete(_kDeviceId);
-  }
-
-  Future<T> _withAuthRetry<T>(Future<T> Function(CallOptions opts) action) async {
-    if (_channel == null) _rebuildChannel();
+    _rebuildChannel();
     try {
-      return await action(_authOptions());
-    } on GrpcError catch (e) {
-      if (e.code == StatusCode.unauthenticated &&
-          _refreshToken != null &&
-          _refreshToken!.isNotEmpty) {
-        final refreshed = await _authClient!.refreshToken(
-          pb.RefreshTokenRequest(refreshToken: _refreshToken!),
-          options: CallOptions(timeout: const Duration(seconds: 8)),
-        );
-        await _saveAuthResponse(refreshed);
-        return await action(_authOptions());
-      }
-      rethrow;
+      return await action(await _account.authenticatedOptions());
+    } on GrpcError catch (error) {
+      if (error.code != StatusCode.unauthenticated) rethrow;
+      await _account.refresh();
+      return action(await _account.authenticatedOptions());
     }
   }
 
-  // === Auth Service ===
-  Future<pb.AuthTokenResponse> loginWithPassword(String password, String deviceName) async {
-    if (_channel == null) _rebuildChannel();
-    final res = await _authClient!.loginWithPassword(
-      pb.LoginWithPasswordRequest(password: password, deviceName: deviceName),
-      options: CallOptions(timeout: const Duration(seconds: 10)),
+  pb.DataScope _scope() => _account.selectedScope.toProto();
+
+  // CatalogService is account-authenticated; scoped mutations live in outbox metadata.
+  Future<pb.ResolveScanResponse> resolveScan(pb.ResolveScanRequest request) {
+    return _withAuthRetry(
+      (options) => _catalogClient!.resolveScan(request, options: options),
     );
-    await _saveAuthResponse(res);
-    return res;
   }
 
-  Future<pb.AuthTokenResponse> pairDevice(String pairingCode, String deviceName) async {
-    if (_channel == null) _rebuildChannel();
-    final res = await _authClient!.pairDevice(
-      pb.PairDeviceRequest(pairingCode: pairingCode, deviceName: deviceName),
-      options: CallOptions(timeout: const Duration(seconds: 10)),
+  Future<pb.CatalogProduct> bindWeightedCode(
+    pb.BindWeightedCodeRequest request,
+  ) {
+    return _withAuthRetry(
+      (options) => _catalogClient!.bindWeightedCode(request, options: options),
     );
-    await _saveAuthResponse(res);
-    return res;
   }
 
-  Future<pb.CreatePairingCodeResponse> createPairingCode() {
-    return _withAuthRetry((opts) => _authClient!.createPairingCode(
-          pb.CreatePairingCodeRequest(),
-          options: opts,
-        ));
+  Future<pb.SearchCatalogResponse> searchCatalog(
+    pb.SearchCatalogRequest request,
+  ) {
+    return _withAuthRetry(
+      (options) => _catalogClient!.searchCatalog(request, options: options),
+    );
   }
 
-  Future<pb.ListDevicesResponse> listDevices() {
-    return _withAuthRetry((opts) => _authClient!.listDevices(
-          pb.ListDevicesRequest(),
-          options: opts,
-        ));
-  }
-
-  Future<void> revokeDevice(String deviceId) async {
-    await _withAuthRetry((opts) => _authClient!.revokeDevice(
-          pb.RevokeDeviceRequest(deviceId: deviceId),
-          options: opts,
-        ));
-  }
-
-  // === Catalog Service ===
-  Future<pb.ResolveScanResponse> resolveScan(pb.ResolveScanRequest req) {
-    return _withAuthRetry((opts) => _catalogClient!.resolveScan(req, options: opts));
-  }
-
-  Future<pb.CatalogProduct> bindWeightedCode(pb.BindWeightedCodeRequest req) {
-    return _withAuthRetry((opts) => _catalogClient!.bindWeightedCode(req, options: opts));
-  }
-
-  Future<pb.SearchCatalogResponse> searchCatalog(pb.SearchCatalogRequest req) {
-    return _withAuthRetry((opts) => _catalogClient!.searchCatalog(req, options: opts));
-  }
-
-  Future<pb.CatalogProduct> upsertCatalogProduct(pb.UpsertCatalogProductRequest req) {
-    return _withAuthRetry((opts) => _catalogClient!.upsertCatalogProduct(req, options: opts));
+  Future<pb.CatalogProduct> upsertCatalogProduct(
+    pb.UpsertCatalogProductRequest request,
+  ) {
+    return _withAuthRetry(
+      (options) =>
+          _catalogClient!.upsertCatalogProduct(request, options: options),
+    );
   }
 
   Future<pb.ListCategoriesResponse> listCategories() {
-    return _withAuthRetry((opts) => _catalogClient!.listCategories(
-          pb.ListCategoriesRequest(),
-          options: opts,
-        ));
+    return _withAuthRetry(
+      (options) => _catalogClient!.listCategories(
+        pb.ListCategoriesRequest(),
+        options: options,
+      ),
+    );
   }
 
-  // === Inventory Service ===
-  Future<pb.AddUnitsResponse> addUnits(pb.AddUnitsRequest req) {
-    return _withAuthRetry((opts) => _inventoryClient!.addUnits(req, options: opts));
+  // InventoryService — every request carries the current Pass DataScope.
+  Future<pb.AddUnitsResponse> addUnits(pb.AddUnitsRequest request) {
+    request.scope = _scope();
+    return _withAuthRetry(
+      (options) => _inventoryClient!.addUnits(request, options: options),
+    );
   }
 
-  Future<pb.InventoryUnit> openUnit(pb.OpenUnitRequest req) {
-    return _withAuthRetry((opts) => _inventoryClient!.openUnit(req, options: opts));
+  Future<pb.InventoryUnit> openUnit(pb.OpenUnitRequest request) {
+    request.scope = _scope();
+    return _withAuthRetry(
+      (options) => _inventoryClient!.openUnit(request, options: options),
+    );
   }
 
-  Future<pb.InventoryUnit> unopenUnit(pb.UnopenUnitRequest req) {
-    return _withAuthRetry((opts) => _inventoryClient!.unopenUnit(req, options: opts));
+  Future<pb.InventoryUnit> unopenUnit(pb.UnopenUnitRequest request) {
+    request.scope = _scope();
+    return _withAuthRetry(
+      (options) => _inventoryClient!.unopenUnit(request, options: options),
+    );
   }
 
-  Future<pb.InventoryUnit> completeUnit(pb.CompleteUnitRequest req) {
-    return _withAuthRetry((opts) => _inventoryClient!.completeUnit(req, options: opts));
+  Future<pb.InventoryUnit> completeUnit(pb.CompleteUnitRequest request) {
+    request.scope = _scope();
+    return _withAuthRetry(
+      (options) => _inventoryClient!.completeUnit(request, options: options),
+    );
   }
 
-  Future<pb.InventoryUnit> restoreUnit(pb.RestoreUnitRequest req) {
-    return _withAuthRetry((opts) => _inventoryClient!.restoreUnit(req, options: opts));
+  Future<pb.InventoryUnit> restoreUnit(pb.RestoreUnitRequest request) {
+    request.scope = _scope();
+    return _withAuthRetry(
+      (options) => _inventoryClient!.restoreUnit(request, options: options),
+    );
   }
 
-  Future<pb.MoveToZoneResponse> moveToZone(pb.MoveToZoneRequest req) {
-    return _withAuthRetry((opts) => _inventoryClient!.moveToZone(req, options: opts));
+  Future<pb.MoveToZoneResponse> moveToZone(pb.MoveToZoneRequest request) {
+    request.scope = _scope();
+    return _withAuthRetry(
+      (options) => _inventoryClient!.moveToZone(request, options: options),
+    );
   }
 
-  Future<pb.InventoryUnit> updateUnit(pb.UpdateUnitRequest req) {
-    return _withAuthRetry((opts) => _inventoryClient!.updateUnit(req, options: opts));
+  Future<pb.InventoryUnit> updateUnit(pb.UpdateUnitRequest request) {
+    request.scope = _scope();
+    return _withAuthRetry(
+      (options) => _inventoryClient!.updateUnit(request, options: options),
+    );
   }
 
-  Future<pb.SyncSnapshotResponse> syncSnapshot(pb.SyncSnapshotRequest req) {
-    return _withAuthRetry((opts) => _inventoryClient!.syncSnapshot(req, options: opts));
+  Future<pb.SyncSnapshotResponse> syncSnapshot(pb.SyncSnapshotRequest request) {
+    request.scope = _scope();
+    return _withAuthRetry(
+      (options) => _inventoryClient!.syncSnapshot(request, options: options),
+    );
   }
 
-  // === Shopping Service ===
+  // ShoppingService — every request carries the same scope as inventory.
   Future<pb.ListShoppingListsResponse> listShoppingLists() {
-    return _withAuthRetry((opts) => _shoppingClient!.listShoppingLists(
-          pb.ListShoppingListsRequest(),
-          options: opts,
-        ));
+    final request = pb.ListShoppingListsRequest(scope: _scope());
+    return _withAuthRetry(
+      (options) =>
+          _shoppingClient!.listShoppingLists(request, options: options),
+    );
   }
 
-  Future<pb.ShoppingList> upsertShoppingList(pb.UpsertShoppingListRequest req) {
-    return _withAuthRetry((opts) => _shoppingClient!.upsertShoppingList(req, options: opts));
+  Future<pb.ShoppingList> upsertShoppingList(
+    pb.UpsertShoppingListRequest request,
+  ) {
+    request.scope = _scope();
+    return _withAuthRetry(
+      (options) =>
+          _shoppingClient!.upsertShoppingList(request, options: options),
+    );
   }
 
   Future<void> deleteShoppingList(String id) async {
-    await _withAuthRetry((opts) => _shoppingClient!.deleteShoppingList(
-          pb.DeleteShoppingListRequest(id: id),
-          options: opts,
-        ));
+    final request = pb.DeleteShoppingListRequest(id: id, scope: _scope());
+    await _withAuthRetry(
+      (options) =>
+          _shoppingClient!.deleteShoppingList(request, options: options),
+    );
   }
 
-  Future<pb.ShoppingListItem> upsertShoppingItem(pb.UpsertShoppingItemRequest req) {
-    return _withAuthRetry((opts) => _shoppingClient!.upsertShoppingItem(req, options: opts));
+  Future<pb.ShoppingListItem> upsertShoppingItem(
+    pb.UpsertShoppingItemRequest request,
+  ) {
+    request.scope = _scope();
+    return _withAuthRetry(
+      (options) =>
+          _shoppingClient!.upsertShoppingItem(request, options: options),
+    );
   }
 
-  Future<pb.ShoppingListItem> toggleShoppingItem(pb.ToggleShoppingItemRequest req) {
-    return _withAuthRetry((opts) => _shoppingClient!.toggleShoppingItem(req, options: opts));
+  Future<pb.ShoppingListItem> toggleShoppingItem(
+    pb.ToggleShoppingItemRequest request,
+  ) {
+    request.scope = _scope();
+    return _withAuthRetry(
+      (options) =>
+          _shoppingClient!.toggleShoppingItem(request, options: options),
+    );
   }
 
   Future<void> deleteShoppingItem(String itemId) async {
-    await _withAuthRetry((opts) => _shoppingClient!.deleteShoppingItem(
-          pb.DeleteShoppingItemRequest(itemId: itemId),
-          options: opts,
-        ));
+    final request = pb.DeleteShoppingItemRequest(
+      itemId: itemId,
+      scope: _scope(),
+    );
+    await _withAuthRetry(
+      (options) =>
+          _shoppingClient!.deleteShoppingItem(request, options: options),
+    );
   }
 
   Future<pb.ShoppingList> uncheckAllItems(String listId) {
-    return _withAuthRetry((opts) => _shoppingClient!.uncheckAllItems(
-          pb.UncheckAllItemsRequest(listId: listId),
-          options: opts,
-        ));
+    final request = pb.UncheckAllItemsRequest(listId: listId, scope: _scope());
+    return _withAuthRetry(
+      (options) => _shoppingClient!.uncheckAllItems(request, options: options),
+    );
   }
 
-  Future<pb.ShareLinkResponse> enableShareLink(pb.EnableShareLinkRequest req) {
-    return _withAuthRetry((opts) => _shoppingClient!.enableShareLink(req, options: opts));
+  Future<pb.ShareLinkResponse> enableShareLink(
+    pb.EnableShareLinkRequest request,
+  ) {
+    request.scope = _scope();
+    return _withAuthRetry(
+      (options) => _shoppingClient!.enableShareLink(request, options: options),
+    );
   }
 
   Future<void> revokeShareLink(String listId) async {
-    await _withAuthRetry((opts) => _shoppingClient!.revokeShareLink(
-          pb.RevokeShareLinkRequest(listId: listId),
-          options: opts,
-        ));
+    final request = pb.RevokeShareLinkRequest(listId: listId, scope: _scope());
+    await _withAuthRetry(
+      (options) => _shoppingClient!.revokeShareLink(request, options: options),
+    );
   }
 }

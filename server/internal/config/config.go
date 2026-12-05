@@ -1,17 +1,20 @@
 package config
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/oxwald/oxwaldfood/server/internal/auth"
+	oxauth "github.com/DesCaldnd/OxwaldApi/go/auth"
+)
+
+const (
+	Issuer   = oxauth.DefaultIssuer
+	Audience = "oxwald.food"
 )
 
 type Config struct {
@@ -19,8 +22,9 @@ type Config struct {
 	DatabaseURL            string
 	DataDir                string
 	PublicBaseURL          string
-	OwnerPasswordHash      string
-	JWTSecret              []byte
+	PassGRPCAddr           string
+	JWKSURL                string
+	GroupCacheTTL          time.Duration
 	DisableExternalLookups bool
 	IsDev                  bool
 }
@@ -29,7 +33,8 @@ func (c *Config) ImagesDir() string {
 	return filepath.Join(c.DataDir, "images")
 }
 
-// Load reads configuration from environment variables and validates production invariants.
+// Load reads configuration from environment variables. Authentication secrets
+// belong to OxwaldPass; Food only needs its public JWKS and GroupsService.
 func Load() (*Config, error) {
 	envMode := strings.ToLower(strings.TrimSpace(os.Getenv("APP_ENV")))
 	isDev := envMode == "dev" || envMode == "development"
@@ -38,12 +43,10 @@ func Load() (*Config, error) {
 	if listenAddr == "" {
 		listenAddr = ":8080"
 	}
-
 	databaseURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
 	if databaseURL == "" {
 		return nil, errors.New("DATABASE_URL environment variable is required")
 	}
-
 	dataDir := strings.TrimSpace(os.Getenv("DATA_DIR"))
 	if dataDir == "" {
 		dataDir = "./data"
@@ -51,42 +54,26 @@ func Load() (*Config, error) {
 	if err := os.MkdirAll(filepath.Join(dataDir, "images"), 0o750); err != nil {
 		return nil, fmt.Errorf("create images dir: %w", err)
 	}
-
-	publicBaseURL := strings.TrimSpace(os.Getenv("PUBLIC_BASE_URL"))
+	publicBaseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_BASE_URL")), "/")
 	if publicBaseURL == "" {
 		publicBaseURL = "https://oxwald.ru/food"
 	}
-	publicBaseURL = strings.TrimRight(publicBaseURL, "/")
-
-	ownerHash := strings.TrimSpace(os.Getenv("OWNER_PASSWORD_HASH"))
-	ownerPassword := os.Getenv("OWNER_PASSWORD")
-	switch {
-	case ownerHash != "":
-		if err := auth.ValidateArgon2Hash(ownerHash); err != nil {
-			return nil, fmt.Errorf("invalid OWNER_PASSWORD_HASH: %w", err)
-		}
-	case ownerPassword != "":
-		hashed, err := auth.HashPassword(ownerPassword)
-		if err != nil {
-			return nil, fmt.Errorf("hash OWNER_PASSWORD: %w", err)
-		}
-		ownerHash = hashed
-	case isDev:
-		slog.Warn("neither OWNER_PASSWORD nor OWNER_PASSWORD_HASH set; using dev fallback password 'oxwald-dev'")
-		hashed, err := auth.HashPassword("oxwald-dev")
-		if err != nil {
-			return nil, fmt.Errorf("hash dev password: %w", err)
-		}
-		ownerHash = hashed
-	default:
-		return nil, errors.New("OWNER_PASSWORD or OWNER_PASSWORD_HASH must be set in production")
+	passAddr := strings.TrimSpace(os.Getenv("PASS_GRPC_ADDR"))
+	if passAddr == "" {
+		return nil, errors.New("PASS_GRPC_ADDR environment variable is required")
 	}
-
-	jwtSecret, err := loadJWTSecret(dataDir, isDev)
-	if err != nil {
-		return nil, err
+	jwksURL := strings.TrimSpace(os.Getenv("PASS_JWKS_URL"))
+	if jwksURL == "" {
+		jwksURL = oxauth.DefaultJWKSURL
 	}
-
+	groupTTL := 15 * time.Second
+	if raw := strings.TrimSpace(os.Getenv("GROUP_CACHE_TTL")); raw != "" {
+		parsed, err := time.ParseDuration(raw)
+		if err != nil || parsed < 0 {
+			return nil, fmt.Errorf("invalid GROUP_CACHE_TTL %q", raw)
+		}
+		groupTTL = parsed
+	}
 	disableExternal := false
 	if raw := strings.TrimSpace(os.Getenv("DISABLE_EXTERNAL_LOOKUPS")); raw != "" {
 		parsed, err := strconv.ParseBool(raw)
@@ -95,49 +82,9 @@ func Load() (*Config, error) {
 		}
 		disableExternal = parsed
 	}
-
 	return &Config{
-		ListenAddr:             listenAddr,
-		DatabaseURL:            databaseURL,
-		DataDir:                dataDir,
-		PublicBaseURL:          publicBaseURL,
-		OwnerPasswordHash:      ownerHash,
-		JWTSecret:              jwtSecret,
-		DisableExternalLookups: disableExternal,
-		IsDev:                  isDev,
+		ListenAddr: listenAddr, DatabaseURL: databaseURL, DataDir: dataDir,
+		PublicBaseURL: publicBaseURL, PassGRPCAddr: passAddr, JWKSURL: jwksURL,
+		GroupCacheTTL: groupTTL, DisableExternalLookups: disableExternal, IsDev: isDev,
 	}, nil
-}
-
-func loadJWTSecret(dataDir string, isDev bool) ([]byte, error) {
-	if envSecret := strings.TrimSpace(os.Getenv("JWT_SECRET")); envSecret != "" {
-		if len(envSecret) < 16 {
-			return nil, errors.New("JWT_SECRET must be at least 16 characters")
-		}
-		return []byte(envSecret), nil
-	}
-
-	if isDev {
-		secretPath := filepath.Join(dataDir, ".jwt_secret")
-		if b, err := os.ReadFile(secretPath); err == nil {
-			trimmed := strings.TrimSpace(string(b))
-			if raw, decErr := hex.DecodeString(trimmed); decErr == nil && len(raw) >= 32 {
-				return raw, nil
-			}
-		}
-		secret := make([]byte, 32)
-		if _, err := rand.Read(secret); err != nil {
-			return nil, fmt.Errorf("generate dev jwt secret: %w", err)
-		}
-		if err := os.WriteFile(secretPath, []byte(hex.EncodeToString(secret)), 0o600); err != nil {
-			slog.Warn("failed to persist dev jwt secret", "path", secretPath, "err", err)
-		}
-		return secret, nil
-	}
-
-	slog.Warn("JWT_SECRET not set; generating ephemeral 32-byte key (sessions will reset on restart)")
-	secret := make([]byte, 32)
-	if _, err := rand.Read(secret); err != nil {
-		return nil, fmt.Errorf("generate jwt secret: %w", err)
-	}
-	return secret, nil
 }

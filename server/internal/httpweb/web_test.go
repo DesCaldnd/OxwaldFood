@@ -11,27 +11,35 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	oxauth "github.com/DesCaldnd/OxwaldApi/go/auth"
+	oxtesting "github.com/DesCaldnd/OxwaldApi/go/testing"
 	pb "github.com/oxwald/oxwaldfood/server/gen/oxwaldfood/v1"
-	"github.com/oxwald/oxwaldfood/server/internal/auth"
 	"github.com/oxwald/oxwaldfood/server/internal/service"
 	"github.com/oxwald/oxwaldfood/server/internal/store/storetest"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 )
+
+func webUserContext() context.Context {
+	principal := oxtesting.NewTestPrincipal(oxtesting.WithUserID("web-user"))
+	ctx := oxtesting.FakeAuthContext(context.Background(), principal)
+	return metadata.NewIncomingContext(ctx, metadata.Pairs("authorization", "Bearer token-web-user"))
+}
 
 func TestHTTP_Healthz_Images_And_SharedShoppingList(t *testing.T) {
 	st := storetest.Open(t)
-	ctx := context.Background()
+	ctx := webUserContext()
 	imgDir := t.TempDir()
 
-	// Write a sample cached image and a secret file outside imgDir
 	sampleImg := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
 	if err := os.WriteFile(filepath.Join(imgDir, "abc123.png"), sampleImg, 0o640); err != nil {
 		t.Fatalf("write sample img: %v", err)
 	}
 
-	shopSvc := service.NewShoppingService(st, "https://oxwald.ru/food")
+	shopSvc := service.NewShoppingService(st, "https://oxwald.ru/food", service.NewScopeAuthorizer(nil))
 	list, err := shopSvc.UpsertShoppingList(ctx, &pb.UpsertShoppingListRequest{
 		Title:            "Субботний рынок",
 		ReminderDaysMask: 32,
@@ -60,7 +68,6 @@ func TestHTTP_Healthz_Images_And_SharedShoppingList(t *testing.T) {
 	ts := httptest.NewServer(webSrv.Handler())
 	defer ts.Close()
 
-	// 1) /healthz and /food/healthz
 	for _, path := range []string{"/healthz", "/food/healthz"} {
 		resp, err := http.Get(ts.URL + path)
 		if err != nil {
@@ -73,7 +80,6 @@ func TestHTTP_Healthz_Images_And_SharedShoppingList(t *testing.T) {
 		}
 	}
 
-	// 2) /img/{file} and /food/img/{file} + path traversal rejection
 	for _, path := range []string{"/img/abc123.png", "/food/img/abc123.png"} {
 		resp, err := http.Get(ts.URL + path)
 		if err != nil {
@@ -93,7 +99,6 @@ func TestHTTP_Healthz_Images_And_SharedShoppingList(t *testing.T) {
 		t.Fatalf("expected path traversal to be rejected, got 200")
 	}
 
-	// 3) GET /food/s/{token} renders dark-violet HTML with item
 	pageResp, err := http.Get(ts.URL + "/food/s/" + shareResp.ShareToken)
 	if err != nil {
 		t.Fatalf("GET share page: %v", err)
@@ -110,7 +115,6 @@ func TestHTTP_Healthz_Images_And_SharedShoppingList(t *testing.T) {
 		}
 	}
 
-	// 4) POST /food/s/{token}/items/{id}/toggle toggles item checked state
 	toggleURL := ts.URL + "/food/s/" + shareResp.ShareToken + "/items/" + item.Id + "/toggle"
 	tResp, err := http.Post(toggleURL, "application/json", strings.NewReader(`{}`))
 	if err != nil {
@@ -126,11 +130,7 @@ func TestHTTP_Healthz_Images_And_SharedShoppingList(t *testing.T) {
 		t.Fatalf("unexpected toggle response: status=%d out=%+v", tResp.StatusCode, toggleOut)
 	}
 
-	// 5) Switching share link to read-only blocks toggle with 403
-	_, err = shopSvc.EnableShareLink(ctx, &pb.EnableShareLinkRequest{
-		ListId:   list.Id,
-		Editable: false,
-	})
+	_, err = shopSvc.EnableShareLink(ctx, &pb.EnableShareLinkRequest{ListId: list.Id, Editable: false})
 	if err != nil {
 		t.Fatalf("set read-only: %v", err)
 	}
@@ -143,7 +143,6 @@ func TestHTTP_Healthz_Images_And_SharedShoppingList(t *testing.T) {
 		t.Fatalf("expected 403 on read-only share toggle, got %d", roResp.StatusCode)
 	}
 
-	// 6) Revoking share link returns 404 on GET /s/{token}
 	if _, err := shopSvc.RevokeShareLink(ctx, &pb.RevokeShareLinkRequest{ListId: list.Id}); err != nil {
 		t.Fatalf("revoke share link: %v", err)
 	}
@@ -159,15 +158,20 @@ func TestHTTP_Healthz_Images_And_SharedShoppingList(t *testing.T) {
 
 func TestSinglePortH2C_MultiplexingGRPCAndHTTP(t *testing.T) {
 	st := storetest.Open(t)
-	hash, _ := auth.HashPassword("live-test-pass")
-	authMgr := auth.NewManager(st, hash, []byte("0123456789abcdef0123456789abcdef"))
-
-	grpcSrv := grpc.NewServer(grpc.UnaryInterceptor(authMgr.UnaryInterceptor()))
-	pb.RegisterAuthServiceServer(grpcSrv, service.NewAuthService(st, authMgr))
+	fake := oxtesting.NewFakeJWKS()
+	defer fake.Close()
+	keys := oxauth.NewJWKSProvider(fake.URL(), oxauth.WithRefreshInterval(0))
+	if err := keys.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer keys.Close()
+	verifier := oxauth.NewVerifier(keys, oxauth.WithIssuer(fake.Issuer()), oxauth.WithAudience("oxwald.food"))
+	grpcSrv := grpc.NewServer(grpc.ChainUnaryInterceptor(
+		oxauth.UnaryServerInterceptor(verifier, oxauth.RequireTier(oxauth.TierEcosystem)),
+	))
 	pb.RegisterCatalogServiceServer(grpcSrv, service.NewCatalogService(st, nil, nil, true))
 
 	webSrv := NewServer(st, t.TempDir(), "https://oxwald.ru/food", grpcSrv)
-
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -179,29 +183,31 @@ func TestSinglePortH2C_MultiplexingGRPCAndHTTP(t *testing.T) {
 		grpcSrv.Stop()
 	}()
 
-	// HTTP check on same port
 	hResp, err := http.Get("http://" + lis.Addr().String() + "/food/healthz")
 	if err != nil || hResp.StatusCode != http.StatusOK {
 		t.Fatalf("HTTP healthz on h2c port failed: err=%v resp=%v", err, hResp)
 	}
 	_ = hResp.Body.Close()
 
-	// gRPC call on same port
 	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatalf("grpc dial: %v", err)
 	}
 	defer conn.Close()
-
-	authClient := pb.NewAuthServiceClient(conn)
-	tokResp, err := authClient.LoginWithPassword(context.Background(), &pb.LoginWithPasswordRequest{
-		Password:   "live-test-pass",
-		DeviceName: "IntegrationTest",
+	client := pb.NewCatalogServiceClient(conn)
+	if _, err := client.ListCategories(context.Background(), &pb.ListCategoriesRequest{}); err == nil {
+		t.Fatal("unauthenticated gRPC call unexpectedly succeeded")
+	}
+	raw, err := fake.SignTokenWithClaims(map[string]any{
+		"sub": "web-user", "did": "web-device", "sid": "web-session",
+		"aud": "oxwald.food", "iss": fake.Issuer(), "app_tier": "ECOSYSTEM",
+		"iat": time.Now().Add(-time.Minute).Unix(), "exp": time.Now().Add(time.Hour).Unix(),
 	})
 	if err != nil {
-		t.Fatalf("gRPC LoginWithPassword over h2c failed: %v", err)
+		t.Fatal(err)
 	}
-	if tokResp.AccessToken == "" {
-		t.Fatal("expected non-empty access token")
+	ctx := metadata.NewOutgoingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+raw))
+	if _, err := client.ListCategories(ctx, &pb.ListCategoriesRequest{}); err != nil {
+		t.Fatalf("authenticated gRPC over h2c failed: %v", err)
 	}
 }

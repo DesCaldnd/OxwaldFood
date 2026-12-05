@@ -294,6 +294,21 @@ var defaultCategories = []seedCategory{
 		DefaultZone:         pb.StorageZone_STORAGE_ZONE_PANTRY,
 	},
 	{
+		ID:                  "cat-semi-finished",
+		Slug:                "semi_finished",
+		TitleRu:             "Полуфабрикаты",
+		RequiresChestnyZnak: false,
+		ExpiryPolicy:        pb.ExpiryPolicy_EXPIRY_POLICY_PACKAGE_DATE,
+		FreezePolicy:        pb.FreezePolicy_FREEZE_POLICY_ALLOWED,
+		FreezeNoteRu:        "Полуфабрикаты можно замораживать в герметичной упаковке до 90 дней",
+		ShelfDaysFridge:     3,
+		ShelfDaysPantry:     0,
+		ShelfDaysFreezer:    90,
+		AfterOpenHours:      24,
+		IconKey:             "semi_finished",
+		DefaultZone:         pb.StorageZone_STORAGE_ZONE_FREEZER,
+	},
+	{
 		ID:                  "cat-sauces-grocery",
 		Slug:                "sauces_grocery",
 		TitleRu:             "Соусы и бакалея",
@@ -439,20 +454,7 @@ func (s *Store) Seed(ctx context.Context) error {
 		}
 	}
 
-	var listCount int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM shopping_lists`).Scan(&listCount); err != nil {
-		return fmt.Errorf("count shopping lists: %w", err)
-	}
-	if listCount == 0 {
-		_, err := tx.ExecContext(ctx, `
-			INSERT INTO shopping_lists (
-				id, title, share_token, share_editable, reminder_days_mask, reminder_time, updated_at_unix
-			) VALUES ($1, $2, NULL, FALSE, $3, $4, $5)
-		`, "list-default-weekly", "Еженедельная закупка", 64, "11:00", now)
-		if err != nil {
-			return fmt.Errorf("seed default shopping list: %w", err)
-		}
-	}
+	// Shopping lists are user/family data and are never seeded globally.
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit seed tx: %w", err)

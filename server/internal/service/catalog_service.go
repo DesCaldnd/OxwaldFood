@@ -224,6 +224,24 @@ func (s *CatalogService) UpsertCatalogProduct(ctx context.Context, req *pb.Upser
 	if title == "" {
 		return nil, status.Error(codes.InvalidArgument, "title is required")
 	}
+	if !scanner.IsValidProductTitle(title) {
+		return nil, status.Error(codes.InvalidArgument, "title must contain letters")
+	}
+
+	if req.Id != nil {
+		productID := strings.TrimSpace(req.GetId())
+		if productID == "" {
+			return nil, status.Error(codes.InvalidArgument, "id must not be empty")
+		}
+		prod, err := s.store.RenameCatalogProduct(ctx, productID, title, s.nowFunc().Unix())
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, status.Error(codes.NotFound, "product not found")
+		}
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "rename catalog product: %v", err)
+		}
+		return prod, nil
+	}
 
 	catID := strings.TrimSpace(req.GetCategoryId())
 	if catID == "" {

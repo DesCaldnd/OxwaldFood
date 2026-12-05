@@ -1,65 +1,45 @@
 package config
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
-
-	"github.com/oxwald/oxwaldfood/server/internal/auth"
+	"time"
 )
 
-func TestLoad_ProductionFailFast(t *testing.T) {
+func TestLoadPassIntegration(t *testing.T) {
 	t.Setenv("APP_ENV", "production")
 	t.Setenv("DATABASE_URL", "")
-	t.Setenv("OWNER_PASSWORD", "")
-	t.Setenv("OWNER_PASSWORD_HASH", "")
 	t.Setenv("DATA_DIR", t.TempDir())
-
 	if _, err := Load(); err == nil {
-		t.Fatal("expected error when DATABASE_URL is missing")
+		t.Fatal("expected missing DATABASE_URL to fail")
 	}
-
 	t.Setenv("DATABASE_URL", "postgres://oxwaldfood:pass@postgres:5432/oxwaldfood?sslmode=disable")
 	if _, err := Load(); err == nil {
-		t.Fatal("expected error when neither OWNER_PASSWORD nor OWNER_PASSWORD_HASH is set in production")
+		t.Fatal("expected missing PASS_GRPC_ADDR to fail")
 	}
-
-	t.Setenv("OWNER_PASSWORD", "prod-secret")
-	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
+	t.Setenv("PASS_GRPC_ADDR", "oxwald-pass:8080")
 	cfg, err := Load()
 	if err != nil {
-		t.Fatalf("expected valid production config, got %v", err)
+		t.Fatal(err)
 	}
-	if !auth.VerifyPassword("prod-secret", cfg.OwnerPasswordHash) {
-		t.Fatal("expected hashed OWNER_PASSWORD to verify")
+	if cfg.JWKSURL != "https://oxwald.ru/pass/.well-known/jwks.json" || Issuer != "https://oxwald.ru/pass" || Audience != "oxwald.food" {
+		t.Fatalf("unexpected identity config: %+v", cfg)
 	}
-	if cfg.ListenAddr != ":8080" || cfg.PublicBaseURL != "https://oxwald.ru/food" {
+	if cfg.GroupCacheTTL != 15*time.Second || cfg.PublicBaseURL != "https://oxwald.ru/food" {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 }
 
-func TestLoad_DevPersistsJWTSecret(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("APP_ENV", "dev")
-	t.Setenv("DATABASE_URL", "postgres://oxwaldfood:pass@localhost:5432/oxwaldfood?sslmode=disable")
-	t.Setenv("DATA_DIR", dir)
-	t.Setenv("OWNER_PASSWORD", "")
-	t.Setenv("OWNER_PASSWORD_HASH", "")
-	t.Setenv("JWT_SECRET", "")
-
-	cfg1, err := Load()
-	if err != nil {
-		t.Fatalf("first dev load failed: %v", err)
+func TestLoadRejectsInvalidCacheTTL(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/test")
+	t.Setenv("PASS_GRPC_ADDR", "localhost:8080")
+	t.Setenv("DATA_DIR", t.TempDir())
+	t.Setenv("GROUP_CACHE_TTL", "-1s")
+	if _, err := Load(); err == nil {
+		t.Fatal("negative cache TTL must fail")
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".jwt_secret")); err != nil {
-		t.Fatalf("expected persisted .jwt_secret in dev: %v", err)
-	}
-
-	cfg2, err := Load()
-	if err != nil {
-		t.Fatalf("second dev load failed: %v", err)
-	}
-	if string(cfg1.JWTSecret) != string(cfg2.JWTSecret) {
-		t.Fatal("expected persisted dev JWT secret to match across loads")
+	t.Setenv("GROUP_CACHE_TTL", "0")
+	cfg, err := Load()
+	if err != nil || cfg.GroupCacheTTL != 0 {
+		t.Fatalf("zero must disable membership cache: cfg=%+v err=%v", cfg, err)
 	}
 }

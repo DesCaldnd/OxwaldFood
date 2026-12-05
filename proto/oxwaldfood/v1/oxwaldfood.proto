@@ -43,64 +43,25 @@ enum ScanCodeType {
 }
 
 // ============================================================================
-// Auth Service (Single-Owner, No Public Registration)
+// Authentication and data ownership
 // ============================================================================
 
-service AuthService {
-  rpc LoginWithPassword(LoginWithPasswordRequest) returns (AuthTokenResponse);
-  rpc CreatePairingCode(CreatePairingCodeRequest) returns (CreatePairingCodeResponse);
-  rpc PairDevice(PairDeviceRequest) returns (AuthTokenResponse);
-  rpc RefreshToken(RefreshTokenRequest) returns (AuthTokenResponse);
-  rpc ListDevices(ListDevicesRequest) returns (ListDevicesResponse);
-  rpc RevokeDevice(RevokeDeviceRequest) returns (EmptyResponse);
-}
-
+// Authentication is provided by OxwaldPass. Every Food RPC requires an
+// ECOSYSTEM access token with issuer https://oxwald.ru/pass and audience
+// oxwald.food. Public health and token-based web sharing are HTTP-only.
 message EmptyResponse {}
 
-message LoginWithPasswordRequest {
-  string password = 1;
-  string device_name = 2;
+enum DataScopeType {
+  DATA_SCOPE_TYPE_UNSPECIFIED = 0;
+  DATA_SCOPE_TYPE_USER = 1;
+  DATA_SCOPE_TYPE_FAMILY = 2;
 }
 
-message CreatePairingCodeRequest {}
-
-message CreatePairingCodeResponse {
-  string pairing_code = 1;
-  int64 expires_at_unix = 2;
-}
-
-message PairDeviceRequest {
-  string pairing_code = 1;
-  string device_name = 2;
-}
-
-message RefreshTokenRequest {
-  string refresh_token = 1;
-}
-
-message AuthTokenResponse {
-  string access_token = 1;
-  string refresh_token = 2;
-  int64 access_expires_at_unix = 3;
-  string device_id = 4;
-}
-
-message DeviceInfo {
-  string id = 1;
-  string name = 2;
-  int64 created_at_unix = 3;
-  int64 last_seen_at_unix = 4;
-  bool is_current = 5;
-}
-
-message ListDevicesRequest {}
-
-message ListDevicesResponse {
-  repeated DeviceInfo devices = 1;
-}
-
-message RevokeDeviceRequest {
-  string device_id = 1;
+// USER.scope_id is always the authenticated JWT sub. FAMILY.scope_id is a
+// family ID whose current membership is verified against OxwaldPass.
+message DataScope {
+  DataScopeType type = 1;
+  string scope_id = 2;
 }
 
 // ============================================================================
@@ -203,6 +164,8 @@ message SearchCatalogResponse {
 }
 
 message UpsertCatalogProductRequest {
+  // When present, rename the existing product without changing its identity.
+  optional string id = 12;
   string gtin = 1;
   bool is_weighted = 2;
   string title = 3;
@@ -256,6 +219,7 @@ message InventoryUnit {
   UnitStatus status = 15;
   int64 closed_at_unix = 16;
   int64 updated_at_unix = 17;
+  DataScope scope = 18;
 }
 
 message AddUnitInput {
@@ -272,20 +236,24 @@ message AddUnitInput {
 
 message AddUnitsRequest {
   repeated AddUnitInput units = 1;
+  DataScope scope = 2;
 }
 
 message AddUnitsResponse {
   repeated InventoryUnit units = 1;
+  DataScope scope = 2;
 }
 
 message ListUnitsRequest {
   StorageZone zone_filter = 1;
   bool include_closed = 2;
+  DataScope scope = 3;
 }
 
 message ListUnitsResponse {
   repeated InventoryUnit units = 1;
   int64 server_time_unix = 2;
+  DataScope scope = 3;
 }
 
 message OpenUnitRequest {
@@ -293,10 +261,12 @@ message OpenUnitRequest {
   string product_id = 2;        // optional: FEFO lookup in group
   StorageZone storage_zone = 3; // optional: FEFO lookup in group
   int32 override_after_open_hours = 4;
+  DataScope scope = 5;
 }
 
 message UnopenUnitRequest {
   string unit_id = 1;
+  DataScope scope = 2;
 }
 
 message CompleteUnitRequest {
@@ -304,10 +274,12 @@ message CompleteUnitRequest {
   string product_id = 2;        // optional: FEFO lookup (opened first, then earliest expiry)
   StorageZone storage_zone = 3; // optional: FEFO lookup
   UnitStatus target_status = 4; // CONSUMED or DISCARDED
+  DataScope scope = 5;
 }
 
 message RestoreUnitRequest {
   string unit_id = 1;
+  DataScope scope = 2;
 }
 
 message MoveToZoneRequest {
@@ -316,6 +288,7 @@ message MoveToZoneRequest {
   StorageZone from_zone = 3;
   StorageZone target_zone = 4;
   bool force_freeze = 5;        // confirms WARN_QUALITY freeze
+  DataScope scope = 6;
 }
 
 message MoveToZoneResponse {
@@ -323,16 +296,19 @@ message MoveToZoneResponse {
   FreezePolicy freeze_policy = 2;
   string warning_message = 3;
   InventoryUnit unit = 4;
+  DataScope scope = 5;
 }
 
 message UpdateUnitRequest {
   string unit_id = 1;
   int64 sealed_expires_at_unix = 2;
   string quantity_label = 3;
+  DataScope scope = 4;
 }
 
 message SyncSnapshotRequest {
   int64 since_unix = 1;
+  DataScope scope = 2;
 }
 
 message SyncSnapshotResponse {
@@ -341,6 +317,7 @@ message SyncSnapshotResponse {
   repeated Category categories = 3;
   repeated ShoppingList shopping_lists = 4;
   int64 server_time_unix = 5;
+  DataScope scope = 6;
 }
 
 // ============================================================================
@@ -367,6 +344,7 @@ message ShoppingListItem {
   bool is_checked = 5;
   int32 sort_order = 6;
   int64 updated_at_unix = 7;
+  DataScope scope = 8;
 }
 
 message ShoppingList {
@@ -379,12 +357,16 @@ message ShoppingList {
   string reminder_time = 7;     // "HH:MM", e.g. "11:00"
   repeated ShoppingListItem items = 8;
   int64 updated_at_unix = 9;
+  DataScope scope = 10;
 }
 
-message ListShoppingListsRequest {}
+message ListShoppingListsRequest {
+  DataScope scope = 1;
+}
 
 message ListShoppingListsResponse {
   repeated ShoppingList lists = 1;
+  DataScope scope = 2;
 }
 
 message UpsertShoppingListRequest {
@@ -392,10 +374,12 @@ message UpsertShoppingListRequest {
   string title = 2;
   int32 reminder_days_mask = 3;
   string reminder_time = 4;
+  DataScope scope = 5;
 }
 
 message DeleteShoppingListRequest {
   string id = 1;
+  DataScope scope = 2;
 }
 
 message UpsertShoppingItemRequest {
@@ -403,33 +387,40 @@ message UpsertShoppingItemRequest {
   string list_id = 2;
   string title = 3;
   string quantity_label = 4;
+  DataScope scope = 5;
 }
 
 message ToggleShoppingItemRequest {
   string item_id = 1;
   bool is_checked = 2;
+  DataScope scope = 3;
 }
 
 message DeleteShoppingItemRequest {
   string item_id = 1;
+  DataScope scope = 2;
 }
 
 message UncheckAllItemsRequest {
   string list_id = 1;
+  DataScope scope = 2;
 }
 
 message EnableShareLinkRequest {
   string list_id = 1;
   bool editable = 2;
   bool regenerate = 3;
+  DataScope scope = 4;
 }
 
 message ShareLinkResponse {
   string share_token = 1;
   string share_url = 2;
   bool editable = 3;
+  DataScope scope = 4;
 }
 
 message RevokeShareLinkRequest {
   string list_id = 1;
+  DataScope scope = 2;
 }

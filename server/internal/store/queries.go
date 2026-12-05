@@ -11,144 +11,22 @@ import (
 	pb "github.com/oxwald/oxwaldfood/server/gen/oxwaldfood/v1"
 )
 
-// ============================================================================
-// Auth Models & Queries
-// ============================================================================
-
-type Device struct {
-	ID               string
-	Name             string
-	RefreshTokenHash string
-	CreatedAtUnix    int64
-	LastSeenAtUnix   int64
-	ExpiresAtUnix    int64
-	RevokedAtUnix    int64
+// Scope is a server-authorized data partition. Values are persisted as strings
+// to remain independent of protobuf enum numbering at the database boundary.
+type Scope struct {
+	Type pb.DataScopeType
+	ID   string
 }
 
-func (s *Store) CreateDevice(ctx context.Context, d Device) error {
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO devices (
-			id, name, refresh_token_hash, created_at_unix, last_seen_at_unix, expires_at_unix, revoked_at_unix
-		) VALUES ($1, $2, $3, $4, $5, $6, 0)
-	`, d.ID, d.Name, d.RefreshTokenHash, d.CreatedAtUnix, d.LastSeenAtUnix, d.ExpiresAtUnix)
-	return err
+func scopeTypeName(t pb.DataScopeType) string {
+	if t == pb.DataScopeType_DATA_SCOPE_TYPE_FAMILY {
+		return "FAMILY"
+	}
+	return "USER"
 }
 
-func (s *Store) GetActiveDeviceByID(ctx context.Context, id string) (*Device, error) {
-	var d Device
-	err := s.db.QueryRowContext(ctx, `
-		SELECT id, name, refresh_token_hash, created_at_unix, last_seen_at_unix, expires_at_unix, revoked_at_unix
-		FROM devices
-		WHERE id = $1 AND revoked_at_unix = 0
-	`, id).Scan(&d.ID, &d.Name, &d.RefreshTokenHash, &d.CreatedAtUnix, &d.LastSeenAtUnix, &d.ExpiresAtUnix, &d.RevokedAtUnix)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &d, nil
-}
-
-func (s *Store) GetActiveDeviceByRefreshHash(ctx context.Context, hash string) (*Device, error) {
-	var d Device
-	err := s.db.QueryRowContext(ctx, `
-		SELECT id, name, refresh_token_hash, created_at_unix, last_seen_at_unix, expires_at_unix, revoked_at_unix
-		FROM devices
-		WHERE refresh_token_hash = $1 AND revoked_at_unix = 0
-	`, hash).Scan(&d.ID, &d.Name, &d.RefreshTokenHash, &d.CreatedAtUnix, &d.LastSeenAtUnix, &d.ExpiresAtUnix, &d.RevokedAtUnix)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &d, nil
-}
-
-func (s *Store) RotateDeviceRefreshToken(ctx context.Context, deviceID, newHash string, lastSeenUnix, expiresAtUnix int64) error {
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE devices
-		SET refresh_token_hash = $1, last_seen_at_unix = $2, expires_at_unix = $3
-		WHERE id = $4 AND revoked_at_unix = 0
-	`, newHash, lastSeenUnix, expiresAtUnix, deviceID)
-	if err != nil {
-		return err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-func (s *Store) TouchDeviceLastSeen(ctx context.Context, deviceID string, nowUnix int64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE devices SET last_seen_at_unix = $1 WHERE id = $2`, nowUnix, deviceID)
-	return err
-}
-
-func (s *Store) ListActiveDevices(ctx context.Context) ([]Device, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, name, refresh_token_hash, created_at_unix, last_seen_at_unix, expires_at_unix, revoked_at_unix
-		FROM devices
-		WHERE revoked_at_unix = 0
-		ORDER BY created_at_unix DESC
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []Device
-	for rows.Next() {
-		var d Device
-		if err := rows.Scan(&d.ID, &d.Name, &d.RefreshTokenHash, &d.CreatedAtUnix, &d.LastSeenAtUnix, &d.ExpiresAtUnix, &d.RevokedAtUnix); err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) RevokeDevice(ctx context.Context, deviceID string, revokedAtUnix int64) error {
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE devices
-		SET revoked_at_unix = $1
-		WHERE id = $2 AND revoked_at_unix = 0
-	`, revokedAtUnix, deviceID)
-	if err != nil {
-		return err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-func (s *Store) CreatePairingCode(ctx context.Context, codeHash, createdByDeviceID string, createdAtUnix, expiresAtUnix int64) error {
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO pairing_codes (code_hash, created_by_device_id, created_at_unix, expires_at_unix, used_at_unix)
-		VALUES ($1, $2, $3, $4, 0)
-	`, codeHash, createdByDeviceID, createdAtUnix, expiresAtUnix)
-	return err
-}
-
-// ConsumePairingCode atomically marks a valid, unused, unexpired pairing code as used.
-func (s *Store) ConsumePairingCode(ctx context.Context, codeHash string, nowUnix int64) error {
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE pairing_codes
-		SET used_at_unix = $1
-		WHERE code_hash = $2 AND used_at_unix = 0 AND expires_at_unix >= $3
-	`, nowUnix, codeHash, nowUnix)
-	if err != nil {
-		return err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
+func protoScope(scope Scope) *pb.DataScope {
+	return &pb.DataScope{Type: scope.Type, ScopeId: scope.ID}
 }
 
 // ============================================================================
@@ -380,6 +258,24 @@ func (s *Store) UpsertCatalogProduct(ctx context.Context, params UpsertProductPa
 	return s.GetCatalogProductByID(ctx, params.ID)
 }
 
+// RenameCatalogProduct changes only the title of an existing product. Updating
+// the row in place preserves GTIN uniqueness, weighted codes and inventory FKs.
+func (s *Store) RenameCatalogProduct(ctx context.Context, id, title string, nowUnix int64) (*pb.CatalogProduct, error) {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE products_catalog
+		SET title = $1, updated_at_unix = $2
+		WHERE id = $3
+	`, title, nowUnix, id)
+	if err != nil {
+		return nil, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return nil, ErrNotFound
+	}
+	return s.GetCatalogProductByID(ctx, id)
+}
+
 func (s *Store) BindWeightedCode(ctx context.Context, pluPrefix, productID, storeHint string, nowUnix int64) (*pb.CatalogProduct, error) {
 	if _, err := s.GetCatalogProductByID(ctx, productID); err != nil {
 		return nil, err
@@ -509,39 +405,32 @@ func (s *Store) ListCatalogProducts(ctx context.Context, sinceUnix int64) ([]*pb
 }
 
 // ============================================================================
-// Inventory Units Queries
+// Inventory Units Queries — every lookup and mutation is scope-constrained.
 // ============================================================================
 
 const unitSelectSQL = `
-	SELECT
+	SELECT u.scope_type, u.scope_id,
 		u.id, u.product_id, u.storage_zone, u.weight_grams, u.quantity_label,
 		u.serial_code, u.has_chestny_znak, u.added_at_unix, u.sealed_expires_at_unix,
 		u.is_opened, u.opened_at_unix, u.after_open_hours, u.effective_expires_at_unix,
 		u.status, u.closed_at_unix, u.updated_at_unix,
 		p.id, COALESCE(p.gtin, ''), p.is_weighted, p.title, p.variety, p.brand,
-		p.category_id, c.title_ru, p.image_url,
-		p.kcal_100g, p.proteins_100g, p.fats_100g, p.carbs_100g, p.nutriscore,
-		c.requires_chestny_znak, c.expiry_policy, c.freeze_policy, c.freeze_note_ru,
-		c.shelf_days_fridge, c.shelf_days_pantry, c.shelf_days_freezer,
+		p.category_id, c.title_ru, p.image_url, p.kcal_100g, p.proteins_100g, p.fats_100g,
+		p.carbs_100g, p.nutriscore, c.requires_chestny_znak, c.expiry_policy, c.freeze_policy,
+		c.freeze_note_ru, c.shelf_days_fridge, c.shelf_days_pantry, c.shelf_days_freezer,
 		CASE WHEN p.custom_after_open_hours > 0 THEN p.custom_after_open_hours ELSE c.after_open_hours END,
-		CASE WHEN p.icon_key <> '' THEN p.icon_key ELSE c.icon_key END,
-		c.default_zone, p.source
+		CASE WHEN p.icon_key <> '' THEN p.icon_key ELSE c.icon_key END, c.default_zone, p.source
 	FROM inventory_units u
 	JOIN products_catalog p ON p.id = u.product_id
 	JOIN categories c ON c.id = p.category_id
 `
 
 func scanInventoryUnit(sc rowScanner) (*pb.InventoryUnit, error) {
-	var (
-		u            pb.InventoryUnit
-		p            pb.CatalogProduct
-		storageZone  int32
-		status       int32
-		expiryPolicy int32
-		freezePolicy int32
-		defaultZone  int32
-	)
-	err := sc.Scan(
+	var u pb.InventoryUnit
+	var p pb.CatalogProduct
+	var scopeType, scopeID string
+	var storageZone, status, expiryPolicy, freezePolicy, defaultZone int32
+	err := sc.Scan(&scopeType, &scopeID,
 		&u.Id, &u.ProductId, &storageZone, &u.WeightGrams, &u.QuantityLabel,
 		&u.SerialCode, &u.HasChestnyZnak, &u.AddedAtUnix, &u.SealedExpiresAtUnix,
 		&u.IsOpened, &u.OpenedAtUnix, &u.AfterOpenHours, &u.EffectiveExpiresAtUnix,
@@ -551,73 +440,60 @@ func scanInventoryUnit(sc rowScanner) (*pb.InventoryUnit, error) {
 		&p.Kcal_100G, &p.Proteins_100G, &p.Fats_100G, &p.Carbs_100G, &p.Nutriscore,
 		&p.RequiresChestnyZnak, &expiryPolicy, &freezePolicy, &p.FreezeNoteRu,
 		&p.ShelfDaysFridge, &p.ShelfDaysPantry, &p.ShelfDaysFreezer,
-		&p.AfterOpenHours, &p.IconKey, &defaultZone, &p.Source,
-	)
+		&p.AfterOpenHours, &p.IconKey, &defaultZone, &p.Source)
 	if err != nil {
 		return nil, err
 	}
-	u.StorageZone = pb.StorageZone(storageZone)
-	u.Status = pb.UnitStatus(status)
-	p.ExpiryPolicy = pb.ExpiryPolicy(expiryPolicy)
-	p.FreezePolicy = pb.FreezePolicy(freezePolicy)
+	u.StorageZone, u.Status = pb.StorageZone(storageZone), pb.UnitStatus(status)
+	scopeKind := pb.DataScopeType_DATA_SCOPE_TYPE_USER
+	if scopeType == "FAMILY" {
+		scopeKind = pb.DataScopeType_DATA_SCOPE_TYPE_FAMILY
+	}
+	u.Scope = &pb.DataScope{Type: scopeKind, ScopeId: scopeID}
+	p.ExpiryPolicy, p.FreezePolicy = pb.ExpiryPolicy(expiryPolicy), pb.FreezePolicy(freezePolicy)
 	p.DefaultZone = pb.StorageZone(defaultZone)
 	u.Product = &p
 	return &u, nil
 }
 
-func (s *Store) InsertInventoryUnit(ctx context.Context, u *pb.InventoryUnit) (*pb.InventoryUnit, error) {
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO inventory_units (
-			id, product_id, storage_zone, weight_grams, quantity_label, serial_code,
-			has_chestny_znak, added_at_unix, sealed_expires_at_unix, is_opened,
-			opened_at_unix, after_open_hours, effective_expires_at_unix, status,
-			closed_at_unix, updated_at_unix
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-		ON CONFLICT (id) DO NOTHING
-	`,
+func (s *Store) InsertInventoryUnit(ctx context.Context, scope Scope, u *pb.InventoryUnit) (*pb.InventoryUnit, error) {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO inventory_units (
+		id, product_id, storage_zone, weight_grams, quantity_label, serial_code,
+		has_chestny_znak, added_at_unix, sealed_expires_at_unix, is_opened,
+		opened_at_unix, after_open_hours, effective_expires_at_unix, status,
+		closed_at_unix, updated_at_unix, scope_type, scope_id
+	) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+	ON CONFLICT (id) DO NOTHING`,
 		u.Id, u.ProductId, int32(u.StorageZone), u.WeightGrams, u.QuantityLabel, u.SerialCode,
-		u.HasChestnyZnak, u.AddedAtUnix, u.SealedExpiresAtUnix, u.IsOpened,
-		u.OpenedAtUnix, u.AfterOpenHours, u.EffectiveExpiresAtUnix, int32(u.Status),
-		u.ClosedAtUnix, u.UpdatedAtUnix,
-	)
+		u.HasChestnyZnak, u.AddedAtUnix, u.SealedExpiresAtUnix, u.IsOpened, u.OpenedAtUnix,
+		u.AfterOpenHours, u.EffectiveExpiresAtUnix, int32(u.Status), u.ClosedAtUnix, u.UpdatedAtUnix,
+		scopeTypeName(scope.Type), scope.ID)
 	if err != nil {
 		return nil, err
 	}
-	return s.GetInventoryUnitByID(ctx, u.Id)
+	return s.GetInventoryUnitByID(ctx, scope, u.Id)
 }
 
-func (s *Store) SaveInventoryUnit(ctx context.Context, u *pb.InventoryUnit) (*pb.InventoryUnit, error) {
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE inventory_units SET
-			storage_zone = $1,
-			weight_grams = $2,
-			quantity_label = $3,
-			sealed_expires_at_unix = $4,
-			is_opened = $5,
-			opened_at_unix = $6,
-			after_open_hours = $7,
-			effective_expires_at_unix = $8,
-			status = $9,
-			closed_at_unix = $10,
-			updated_at_unix = $11
-		WHERE id = $12
-	`,
+func (s *Store) SaveInventoryUnit(ctx context.Context, scope Scope, u *pb.InventoryUnit) (*pb.InventoryUnit, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE inventory_units SET
+		storage_zone=$1, weight_grams=$2, quantity_label=$3, sealed_expires_at_unix=$4,
+		is_opened=$5, opened_at_unix=$6, after_open_hours=$7, effective_expires_at_unix=$8,
+		status=$9, closed_at_unix=$10, updated_at_unix=$11
+		WHERE id=$12 AND scope_type=$13 AND scope_id=$14`,
 		int32(u.StorageZone), u.WeightGrams, u.QuantityLabel, u.SealedExpiresAtUnix,
 		u.IsOpened, u.OpenedAtUnix, u.AfterOpenHours, u.EffectiveExpiresAtUnix,
-		int32(u.Status), u.ClosedAtUnix, u.UpdatedAtUnix, u.Id,
-	)
+		int32(u.Status), u.ClosedAtUnix, u.UpdatedAtUnix, u.Id, scopeTypeName(scope.Type), scope.ID)
 	if err != nil {
 		return nil, err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
+	if n, _ := res.RowsAffected(); n == 0 {
 		return nil, ErrNotFound
 	}
-	return s.GetInventoryUnitByID(ctx, u.Id)
+	return s.GetInventoryUnitByID(ctx, scope, u.Id)
 }
 
-func (s *Store) GetInventoryUnitByID(ctx context.Context, id string) (*pb.InventoryUnit, error) {
-	row := s.db.QueryRowContext(ctx, unitSelectSQL+` WHERE u.id = $1`, id)
+func (s *Store) GetInventoryUnitByID(ctx context.Context, scope Scope, id string) (*pb.InventoryUnit, error) {
+	row := s.db.QueryRowContext(ctx, unitSelectSQL+` WHERE u.id=$1 AND u.scope_type=$2 AND u.scope_id=$3`, id, scopeTypeName(scope.Type), scope.ID)
 	u, err := scanInventoryUnit(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -625,34 +501,39 @@ func (s *Store) GetInventoryUnitByID(ctx context.Context, id string) (*pb.Invent
 	return u, err
 }
 
-func (s *Store) ListInventoryUnits(ctx context.Context, zoneFilter pb.StorageZone, includeClosed bool) ([]*pb.InventoryUnit, error) {
-	var (
-		conds  []string
-		args   []any
-		argIdx = 1
-	)
+func (s *Store) ListInventoryUnits(ctx context.Context, scope Scope, zoneFilter pb.StorageZone, includeClosed bool) ([]*pb.InventoryUnit, error) {
+	conds := []string{"u.scope_type=$1", "u.scope_id=$2"}
+	args := []any{scopeTypeName(scope.Type), scope.ID}
 	if !includeClosed {
-		conds = append(conds, fmt.Sprintf("u.status = $%d", argIdx))
+		conds = append(conds, fmt.Sprintf("u.status=$%d", len(args)+1))
 		args = append(args, int32(pb.UnitStatus_UNIT_STATUS_IN_STOCK))
-		argIdx++
 	}
 	if zoneFilter != pb.StorageZone_STORAGE_ZONE_UNSPECIFIED {
-		conds = append(conds, fmt.Sprintf("u.storage_zone = $%d", argIdx))
+		conds = append(conds, fmt.Sprintf("u.storage_zone=$%d", len(args)+1))
 		args = append(args, int32(zoneFilter))
-		argIdx++
 	}
-	sqlStr := unitSelectSQL
-	if len(conds) > 0 {
-		sqlStr += " WHERE " + strings.Join(conds, " AND ")
-	}
-	sqlStr += " ORDER BY u.effective_expires_at_unix ASC, u.added_at_unix ASC"
-
-	rows, err := s.db.QueryContext(ctx, sqlStr, args...)
+	rows, err := s.db.QueryContext(ctx, unitSelectSQL+" WHERE "+strings.Join(conds, " AND ")+
+		" ORDER BY u.effective_expires_at_unix ASC, u.added_at_unix ASC", args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	return scanInventoryRows(rows)
+}
 
+func (s *Store) ListInventoryUnitsForSync(ctx context.Context, scope Scope, sinceUnix int64) ([]*pb.InventoryUnit, error) {
+	where := `WHERE u.scope_type=$1 AND u.scope_id=$2 AND (u.status=$3 OR u.updated_at_unix >= $4)`
+	rows, err := s.db.QueryContext(ctx, unitSelectSQL+where+
+		` ORDER BY u.effective_expires_at_unix ASC, u.added_at_unix ASC`,
+		scopeTypeName(scope.Type), scope.ID, int32(pb.UnitStatus_UNIT_STATUS_IN_STOCK), sinceUnix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanInventoryRows(rows)
+}
+
+func scanInventoryRows(rows *sql.Rows) ([]*pb.InventoryUnit, error) {
 	var out []*pb.InventoryUnit
 	for rows.Next() {
 		u, err := scanInventoryUnit(rows)
@@ -664,123 +545,87 @@ func (s *Store) ListInventoryUnits(ctx context.Context, zoneFilter pb.StorageZon
 	return out, rows.Err()
 }
 
-func (s *Store) ListInventoryUnitsForSync(ctx context.Context, sinceUnix int64) ([]*pb.InventoryUnit, error) {
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	if sinceUnix > 0 {
-		rows, err = s.db.QueryContext(ctx, unitSelectSQL+`
-			WHERE u.status = $1 OR u.updated_at_unix >= $2
-			ORDER BY u.effective_expires_at_unix ASC, u.added_at_unix ASC
-		`, int32(pb.UnitStatus_UNIT_STATUS_IN_STOCK), sinceUnix)
+func (s *Store) findFEFOUnit(ctx context.Context, scope Scope, productID string, zone pb.StorageZone, mode string) (*pb.InventoryUnit, error) {
+	args := []any{productID, int32(pb.UnitStatus_UNIT_STATUS_IN_STOCK), scopeTypeName(scope.Type), scope.ID}
+	sqlStr := unitSelectSQL + ` WHERE u.product_id=$1 AND u.status=$2 AND u.scope_type=$3 AND u.scope_id=$4`
+	if mode == "open" {
+		sqlStr += ` AND u.is_opened=FALSE`
+	}
+	if zone != pb.StorageZone_STORAGE_ZONE_UNSPECIFIED {
+		sqlStr += ` AND u.storage_zone=$5`
+		args = append(args, int32(zone))
+	}
+	if mode == "complete" {
+		sqlStr += ` ORDER BY u.is_opened DESC, u.effective_expires_at_unix ASC, u.added_at_unix ASC LIMIT 1`
 	} else {
-		rows, err = s.db.QueryContext(ctx, unitSelectSQL+`
-			ORDER BY u.effective_expires_at_unix ASC, u.added_at_unix ASC
-		`)
+		sqlStr += ` ORDER BY u.effective_expires_at_unix ASC, u.added_at_unix ASC LIMIT 1`
 	}
+	u, err := scanInventoryUnit(s.db.QueryRowContext(ctx, sqlStr, args...))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return u, err
+}
+
+func (s *Store) FindFEFOUnopenedUnit(ctx context.Context, scope Scope, productID string, zone pb.StorageZone) (*pb.InventoryUnit, error) {
+	return s.findFEFOUnit(ctx, scope, productID, zone, "open")
+}
+func (s *Store) FindFEFOUnitForComplete(ctx context.Context, scope Scope, productID string, zone pb.StorageZone) (*pb.InventoryUnit, error) {
+	return s.findFEFOUnit(ctx, scope, productID, zone, "complete")
+}
+func (s *Store) FindFEFOUnitForMove(ctx context.Context, scope Scope, productID string, zone pb.StorageZone) (*pb.InventoryUnit, error) {
+	return s.findFEFOUnit(ctx, scope, productID, zone, "move")
+}
+
+// ============================================================================
+// Shopping List Queries — scope checked in SQL for parents and children.
+// ============================================================================
+
+const shoppingListColumns = `id, title, COALESCE(share_token, ''), share_editable,
+	reminder_days_mask, reminder_time, updated_at_unix, scope_type, scope_id`
+
+func finishShoppingList(l *pb.ShoppingList, publicBaseURL string) {
+	if l.ShareToken != "" && publicBaseURL != "" {
+		l.ShareUrl = strings.TrimRight(publicBaseURL, "/") + "/s/" + l.ShareToken
+	}
+}
+
+func scanShoppingList(sc rowScanner) (*pb.ShoppingList, error) {
+	var l pb.ShoppingList
+	var scopeType, scopeID string
+	if err := sc.Scan(&l.Id, &l.Title, &l.ShareToken, &l.ShareEditable, &l.ReminderDaysMask,
+		&l.ReminderTime, &l.UpdatedAtUnix, &scopeType, &scopeID); err != nil {
+		return nil, err
+	}
+	kind := pb.DataScopeType_DATA_SCOPE_TYPE_USER
+	if scopeType == "FAMILY" {
+		kind = pb.DataScopeType_DATA_SCOPE_TYPE_FAMILY
+	}
+	l.Scope = &pb.DataScope{Type: kind, ScopeId: scopeID}
+	return &l, nil
+}
+
+func (s *Store) ListShoppingLists(ctx context.Context, scope Scope, publicBaseURL string) ([]*pb.ShoppingList, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+shoppingListColumns+` FROM shopping_lists
+		WHERE scope_type=$1 AND scope_id=$2 ORDER BY updated_at_unix DESC, title ASC`, scopeTypeName(scope.Type), scope.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
-	var out []*pb.InventoryUnit
-	for rows.Next() {
-		u, err := scanInventoryUnit(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, u)
-	}
-	return out, rows.Err()
-}
-
-// FindFEFOUnopenedUnit returns the earliest-expiring unopened IN_STOCK unit for a product (and optional zone).
-func (s *Store) FindFEFOUnopenedUnit(ctx context.Context, productID string, zone pb.StorageZone) (*pb.InventoryUnit, error) {
-	args := []any{productID, int32(pb.UnitStatus_UNIT_STATUS_IN_STOCK)}
-	sqlStr := unitSelectSQL + ` WHERE u.product_id = $1 AND u.status = $2 AND u.is_opened = FALSE`
-	if zone != pb.StorageZone_STORAGE_ZONE_UNSPECIFIED {
-		sqlStr += ` AND u.storage_zone = $3`
-		args = append(args, int32(zone))
-	}
-	sqlStr += ` ORDER BY u.effective_expires_at_unix ASC, u.added_at_unix ASC LIMIT 1`
-
-	row := s.db.QueryRowContext(ctx, sqlStr, args...)
-	u, err := scanInventoryUnit(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	return u, err
-}
-
-// FindFEFOUnitForComplete prioritizes OPENED units first (earliest expiry), then earliest-expiring UNOPENED units.
-func (s *Store) FindFEFOUnitForComplete(ctx context.Context, productID string, zone pb.StorageZone) (*pb.InventoryUnit, error) {
-	args := []any{productID, int32(pb.UnitStatus_UNIT_STATUS_IN_STOCK)}
-	sqlStr := unitSelectSQL + ` WHERE u.product_id = $1 AND u.status = $2`
-	if zone != pb.StorageZone_STORAGE_ZONE_UNSPECIFIED {
-		sqlStr += ` AND u.storage_zone = $3`
-		args = append(args, int32(zone))
-	}
-	sqlStr += ` ORDER BY u.is_opened DESC, u.effective_expires_at_unix ASC, u.added_at_unix ASC LIMIT 1`
-
-	row := s.db.QueryRowContext(ctx, sqlStr, args...)
-	u, err := scanInventoryUnit(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	return u, err
-}
-
-// FindFEFOUnitForMove finds the earliest-expiring IN_STOCK unit for a product (and optional zone).
-func (s *Store) FindFEFOUnitForMove(ctx context.Context, productID string, zone pb.StorageZone) (*pb.InventoryUnit, error) {
-	args := []any{productID, int32(pb.UnitStatus_UNIT_STATUS_IN_STOCK)}
-	sqlStr := unitSelectSQL + ` WHERE u.product_id = $1 AND u.status = $2`
-	if zone != pb.StorageZone_STORAGE_ZONE_UNSPECIFIED {
-		sqlStr += ` AND u.storage_zone = $3`
-		args = append(args, int32(zone))
-	}
-	sqlStr += ` ORDER BY u.effective_expires_at_unix ASC, u.added_at_unix ASC LIMIT 1`
-
-	row := s.db.QueryRowContext(ctx, sqlStr, args...)
-	u, err := scanInventoryUnit(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	return u, err
-}
-
-// ============================================================================
-// Shopping List Queries
-// ============================================================================
-
-func (s *Store) ListShoppingLists(ctx context.Context, publicBaseURL string) ([]*pb.ShoppingList, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, title, COALESCE(share_token, ''), share_editable, reminder_days_mask, reminder_time, updated_at_unix
-		FROM shopping_lists
-		ORDER BY updated_at_unix DESC, title ASC
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
 	var lists []*pb.ShoppingList
 	for rows.Next() {
-		var l pb.ShoppingList
-		if err := rows.Scan(&l.Id, &l.Title, &l.ShareToken, &l.ShareEditable, &l.ReminderDaysMask, &l.ReminderTime, &l.UpdatedAtUnix); err != nil {
+		l, err := scanShoppingList(rows)
+		if err != nil {
 			return nil, err
 		}
-		if l.ShareToken != "" && publicBaseURL != "" {
-			l.ShareUrl = strings.TrimRight(publicBaseURL, "/") + "/s/" + l.ShareToken
-		}
-		lists = append(lists, &l)
+		finishShoppingList(l, publicBaseURL)
+		lists = append(lists, l)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-
 	for _, l := range lists {
-		items, err := s.listShoppingItems(ctx, l.Id)
+		items, err := s.listShoppingItems(ctx, Scope{Type: l.Scope.Type, ID: l.Scope.ScopeId}, l.Id)
 		if err != nil {
 			return nil, err
 		}
@@ -789,206 +634,210 @@ func (s *Store) ListShoppingLists(ctx context.Context, publicBaseURL string) ([]
 	return lists, nil
 }
 
-func (s *Store) GetShoppingListByID(ctx context.Context, id, publicBaseURL string) (*pb.ShoppingList, error) {
-	var l pb.ShoppingList
-	err := s.db.QueryRowContext(ctx, `
-		SELECT id, title, COALESCE(share_token, ''), share_editable, reminder_days_mask, reminder_time, updated_at_unix
-		FROM shopping_lists
-		WHERE id = $1
-	`, id).Scan(&l.Id, &l.Title, &l.ShareToken, &l.ShareEditable, &l.ReminderDaysMask, &l.ReminderTime, &l.UpdatedAtUnix)
+func (s *Store) GetShoppingListByID(ctx context.Context, scope Scope, id, publicBaseURL string) (*pb.ShoppingList, error) {
+	l, err := scanShoppingList(s.db.QueryRowContext(ctx, `SELECT `+shoppingListColumns+` FROM shopping_lists
+		WHERE id=$1 AND scope_type=$2 AND scope_id=$3`, id, scopeTypeName(scope.Type), scope.ID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	if l.ShareToken != "" && publicBaseURL != "" {
-		l.ShareUrl = strings.TrimRight(publicBaseURL, "/") + "/s/" + l.ShareToken
-	}
-	items, err := s.listShoppingItems(ctx, l.Id)
-	if err != nil {
-		return nil, err
-	}
-	l.Items = items
-	return &l, nil
+	finishShoppingList(l, publicBaseURL)
+	l.Items, err = s.listShoppingItems(ctx, scope, l.Id)
+	return l, err
 }
 
 func (s *Store) GetShoppingListByShareToken(ctx context.Context, token, publicBaseURL string) (*pb.ShoppingList, error) {
 	if token == "" {
 		return nil, ErrNotFound
 	}
-	var l pb.ShoppingList
-	err := s.db.QueryRowContext(ctx, `
-		SELECT id, title, COALESCE(share_token, ''), share_editable, reminder_days_mask, reminder_time, updated_at_unix
-		FROM shopping_lists
-		WHERE share_token = $1
-	`, token).Scan(&l.Id, &l.Title, &l.ShareToken, &l.ShareEditable, &l.ReminderDaysMask, &l.ReminderTime, &l.UpdatedAtUnix)
+	l, err := scanShoppingList(s.db.QueryRowContext(ctx, `SELECT `+shoppingListColumns+
+		` FROM shopping_lists WHERE share_token=$1`, token))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	if l.ShareToken != "" && publicBaseURL != "" {
-		l.ShareUrl = strings.TrimRight(publicBaseURL, "/") + "/s/" + l.ShareToken
-	}
-	items, err := s.listShoppingItems(ctx, l.Id)
-	if err != nil {
-		return nil, err
-	}
-	l.Items = items
-	return &l, nil
+	finishShoppingList(l, publicBaseURL)
+	l.Items, err = s.listShoppingItems(ctx, Scope{Type: l.Scope.Type, ID: l.Scope.ScopeId}, l.Id)
+	return l, err
 }
 
-func (s *Store) listShoppingItems(ctx context.Context, listID string) ([]*pb.ShoppingListItem, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, list_id, title, quantity_label, is_checked, sort_order, updated_at_unix
-		FROM shopping_list_items
-		WHERE list_id = $1
-		ORDER BY sort_order ASC, id ASC
-	`, listID)
+func (s *Store) listShoppingItems(ctx context.Context, scope Scope, listID string) ([]*pb.ShoppingListItem, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT i.id, i.list_id, i.title, i.quantity_label,
+		i.is_checked, i.sort_order, i.updated_at_unix, l.scope_type, l.scope_id
+		FROM shopping_list_items i JOIN shopping_lists l ON l.id=i.list_id
+		WHERE i.list_id=$1 AND l.scope_type=$2 AND l.scope_id=$3 ORDER BY i.sort_order ASC, i.id ASC`,
+		listID, scopeTypeName(scope.Type), scope.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
 	var items []*pb.ShoppingListItem
 	for rows.Next() {
-		var it pb.ShoppingListItem
-		if err := rows.Scan(&it.Id, &it.ListId, &it.Title, &it.QuantityLabel, &it.IsChecked, &it.SortOrder, &it.UpdatedAtUnix); err != nil {
+		it, err := scanShoppingItem(rows)
+		if err != nil {
 			return nil, err
 		}
-		items = append(items, &it)
+		items = append(items, it)
 	}
 	return items, rows.Err()
 }
 
-func (s *Store) UpsertShoppingList(ctx context.Context, id, title string, reminderDaysMask int32, reminderTime string, nowUnix int64, publicBaseURL string) (*pb.ShoppingList, error) {
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO shopping_lists (id, title, share_token, share_editable, reminder_days_mask, reminder_time, updated_at_unix)
-		VALUES ($1, $2, NULL, FALSE, $3, $4, $5)
-		ON CONFLICT (id) DO UPDATE SET
-			title = EXCLUDED.title,
-			reminder_days_mask = EXCLUDED.reminder_days_mask,
-			reminder_time = EXCLUDED.reminder_time,
-			updated_at_unix = EXCLUDED.updated_at_unix
-	`, id, title, reminderDaysMask, reminderTime, nowUnix)
+func scanShoppingItem(sc rowScanner) (*pb.ShoppingListItem, error) {
+	var it pb.ShoppingListItem
+	var scopeType, scopeID string
+	if err := sc.Scan(&it.Id, &it.ListId, &it.Title, &it.QuantityLabel, &it.IsChecked,
+		&it.SortOrder, &it.UpdatedAtUnix, &scopeType, &scopeID); err != nil {
+		return nil, err
+	}
+	kind := pb.DataScopeType_DATA_SCOPE_TYPE_USER
+	if scopeType == "FAMILY" {
+		kind = pb.DataScopeType_DATA_SCOPE_TYPE_FAMILY
+	}
+	it.Scope = &pb.DataScope{Type: kind, ScopeId: scopeID}
+	return &it, nil
+}
+
+func (s *Store) UpsertShoppingList(ctx context.Context, scope Scope, id, title string, reminderDaysMask int32, reminderTime string, nowUnix int64, publicBaseURL string) (*pb.ShoppingList, error) {
+	// A conflicting ID in another scope remains untouched and is indistinguishable
+	// from a missing row to the caller.
+	res, err := s.db.ExecContext(ctx, `INSERT INTO shopping_lists
+		(id,title,share_token,share_editable,reminder_days_mask,reminder_time,updated_at_unix,scope_type,scope_id)
+		VALUES ($1,$2,NULL,FALSE,$3,$4,$5,$6,$7)
+		ON CONFLICT (id) DO UPDATE SET title=EXCLUDED.title,
+			reminder_days_mask=EXCLUDED.reminder_days_mask, reminder_time=EXCLUDED.reminder_time,
+			updated_at_unix=EXCLUDED.updated_at_unix
+		WHERE shopping_lists.scope_type=EXCLUDED.scope_type AND shopping_lists.scope_id=EXCLUDED.scope_id`,
+		id, title, reminderDaysMask, reminderTime, nowUnix, scopeTypeName(scope.Type), scope.ID)
 	if err != nil {
 		return nil, err
 	}
-	return s.GetShoppingListByID(ctx, id, publicBaseURL)
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	return s.GetShoppingListByID(ctx, scope, id, publicBaseURL)
 }
 
-func (s *Store) DeleteShoppingList(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM shopping_lists WHERE id = $1`, id)
+func (s *Store) DeleteShoppingList(ctx context.Context, scope Scope, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM shopping_lists WHERE id=$1 AND scope_type=$2 AND scope_id=$3`,
+		id, scopeTypeName(scope.Type), scope.ID)
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
+	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
 	return nil
 }
 
-func (s *Store) UpsertShoppingItem(ctx context.Context, id, listID, title, quantityLabel string, nowUnix int64) (*pb.ShoppingListItem, error) {
-	// Ensure parent list exists
-	var exists int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM shopping_lists WHERE id = $1`, listID).Scan(&exists); err != nil {
+func (s *Store) UpsertShoppingItem(ctx context.Context, scope Scope, id, listID, title, quantityLabel string, nowUnix int64) (*pb.ShoppingListItem, error) {
+	if _, err := s.GetShoppingListByID(ctx, scope, listID, ""); err != nil {
 		return nil, err
 	}
-	if exists == 0 {
-		return nil, ErrNotFound
-	}
-
 	var maxOrder int32
-	_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(sort_order), 0) FROM shopping_list_items WHERE list_id = $1`, listID).Scan(&maxOrder)
-
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO shopping_list_items (id, list_id, title, quantity_label, is_checked, sort_order, updated_at_unix)
-		VALUES ($1, $2, $3, $4, FALSE, $5, $6)
-		ON CONFLICT (id) DO UPDATE SET
-			title = EXCLUDED.title,
-			quantity_label = EXCLUDED.quantity_label,
-			updated_at_unix = EXCLUDED.updated_at_unix
-	`, id, listID, title, quantityLabel, maxOrder+1, nowUnix)
+	_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(sort_order),0) FROM shopping_list_items WHERE list_id=$1`, listID).Scan(&maxOrder)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO shopping_list_items
+		(id,list_id,title,quantity_label,is_checked,sort_order,updated_at_unix) VALUES ($1,$2,$3,$4,FALSE,$5,$6)
+		ON CONFLICT (id) DO UPDATE SET title=EXCLUDED.title, quantity_label=EXCLUDED.quantity_label,
+			updated_at_unix=EXCLUDED.updated_at_unix
+		WHERE EXISTS (SELECT 1 FROM shopping_lists l WHERE l.id=shopping_list_items.list_id
+			AND l.scope_type=$7 AND l.scope_id=$8)`,
+		id, listID, title, quantityLabel, maxOrder+1, nowUnix, scopeTypeName(scope.Type), scope.ID)
 	if err != nil {
 		return nil, err
 	}
-	_, _ = s.db.ExecContext(ctx, `UPDATE shopping_lists SET updated_at_unix = $1 WHERE id = $2`, nowUnix, listID)
-	return s.GetShoppingItemByID(ctx, id)
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	_, _ = s.db.ExecContext(ctx, `UPDATE shopping_lists SET updated_at_unix=$1 WHERE id=$2 AND scope_type=$3 AND scope_id=$4`,
+		nowUnix, listID, scopeTypeName(scope.Type), scope.ID)
+	return s.GetShoppingItemByID(ctx, scope, id)
 }
 
-func (s *Store) GetShoppingItemByID(ctx context.Context, id string) (*pb.ShoppingListItem, error) {
-	var it pb.ShoppingListItem
-	err := s.db.QueryRowContext(ctx, `
-		SELECT id, list_id, title, quantity_label, is_checked, sort_order, updated_at_unix
-		FROM shopping_list_items
-		WHERE id = $1
-	`, id).Scan(&it.Id, &it.ListId, &it.Title, &it.QuantityLabel, &it.IsChecked, &it.SortOrder, &it.UpdatedAtUnix)
+func (s *Store) GetShoppingItemByID(ctx context.Context, scope Scope, id string) (*pb.ShoppingListItem, error) {
+	it, err := scanShoppingItem(s.db.QueryRowContext(ctx, `SELECT i.id,i.list_id,i.title,i.quantity_label,
+		i.is_checked,i.sort_order,i.updated_at_unix,l.scope_type,l.scope_id
+		FROM shopping_list_items i JOIN shopping_lists l ON l.id=i.list_id
+		WHERE i.id=$1 AND l.scope_type=$2 AND l.scope_id=$3`, id, scopeTypeName(scope.Type), scope.ID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return it, err
+}
+
+func (s *Store) SetShoppingItemChecked(ctx context.Context, scope Scope, itemID string, checked bool, nowUnix int64) (*pb.ShoppingListItem, error) {
+	it, err := s.GetShoppingItemByID(ctx, scope, itemID)
+	if err != nil {
+		return nil, err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE shopping_list_items SET is_checked=$1,updated_at_unix=$2 WHERE id=$3`, checked, nowUnix, itemID)
+	if err != nil {
+		return nil, err
+	}
+	_, _ = s.db.ExecContext(ctx, `UPDATE shopping_lists SET updated_at_unix=$1 WHERE id=$2 AND scope_type=$3 AND scope_id=$4`,
+		nowUnix, it.ListId, scopeTypeName(scope.Type), scope.ID)
+	return s.GetShoppingItemByID(ctx, scope, itemID)
+}
+
+func (s *Store) DeleteShoppingItem(ctx context.Context, scope Scope, itemID string, nowUnix int64) error {
+	it, err := s.GetShoppingItemByID(ctx, scope, itemID)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `DELETE FROM shopping_list_items WHERE id=$1`, itemID)
+	if err != nil {
+		return err
+	}
+	_, _ = s.db.ExecContext(ctx, `UPDATE shopping_lists SET updated_at_unix=$1 WHERE id=$2 AND scope_type=$3 AND scope_id=$4`,
+		nowUnix, it.ListId, scopeTypeName(scope.Type), scope.ID)
+	return nil
+}
+
+func (s *Store) UncheckAllShoppingItems(ctx context.Context, scope Scope, listID string, nowUnix int64, publicBaseURL string) (*pb.ShoppingList, error) {
+	if _, err := s.GetShoppingListByID(ctx, scope, listID, publicBaseURL); err != nil {
+		return nil, err
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE shopping_list_items SET is_checked=FALSE,updated_at_unix=$1 WHERE list_id=$2`, nowUnix, listID)
+	if err != nil {
+		return nil, err
+	}
+	_, _ = s.db.ExecContext(ctx, `UPDATE shopping_lists SET updated_at_unix=$1 WHERE id=$2 AND scope_type=$3 AND scope_id=$4`,
+		nowUnix, listID, scopeTypeName(scope.Type), scope.ID)
+	return s.GetShoppingListByID(ctx, scope, listID, publicBaseURL)
+}
+
+func (s *Store) SetShoppingListShareLink(ctx context.Context, scope Scope, listID, shareToken string, editable bool, nowUnix int64) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE shopping_lists SET share_token=$1,share_editable=$2,updated_at_unix=$3
+		WHERE id=$4 AND scope_type=$5 AND scope_id=$6`, nullableString(shareToken), editable, nowUnix, listID, scopeTypeName(scope.Type), scope.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetSharedShoppingItemChecked is the deliberately public share-token flow. It
+// atomically checks token, editable flag and item/list relationship in SQL.
+func (s *Store) SetSharedShoppingItemChecked(ctx context.Context, token, itemID string, checked bool, nowUnix int64) (*pb.ShoppingListItem, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT i.id,i.list_id,i.title,i.quantity_label,i.is_checked,
+		i.sort_order,i.updated_at_unix,l.scope_type,l.scope_id FROM shopping_list_items i
+		JOIN shopping_lists l ON l.id=i.list_id WHERE l.share_token=$1 AND l.share_editable=TRUE AND i.id=$2`, token, itemID)
+	it, err := scanShoppingItem(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &it, nil
-}
-
-func (s *Store) SetShoppingItemChecked(ctx context.Context, itemID string, checked bool, nowUnix int64) (*pb.ShoppingListItem, error) {
-	it, err := s.GetShoppingItemByID(ctx, itemID)
+	_, err = s.db.ExecContext(ctx, `UPDATE shopping_list_items SET is_checked=$1,updated_at_unix=$2 WHERE id=$3`, checked, nowUnix, itemID)
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.db.ExecContext(ctx, `
-		UPDATE shopping_list_items SET is_checked = $1, updated_at_unix = $2 WHERE id = $3
-	`, checked, nowUnix, itemID)
-	if err != nil {
-		return nil, err
-	}
-	_, _ = s.db.ExecContext(ctx, `UPDATE shopping_lists SET updated_at_unix = $1 WHERE id = $2`, nowUnix, it.ListId)
-	return s.GetShoppingItemByID(ctx, itemID)
-}
-
-func (s *Store) DeleteShoppingItem(ctx context.Context, itemID string, nowUnix int64) error {
-	it, err := s.GetShoppingItemByID(ctx, itemID)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.ExecContext(ctx, `DELETE FROM shopping_list_items WHERE id = $1`, itemID)
-	if err != nil {
-		return err
-	}
-	_, _ = s.db.ExecContext(ctx, `UPDATE shopping_lists SET updated_at_unix = $1 WHERE id = $2`, nowUnix, it.ListId)
-	return nil
-}
-
-func (s *Store) UncheckAllShoppingItems(ctx context.Context, listID string, nowUnix int64, publicBaseURL string) (*pb.ShoppingList, error) {
-	if _, err := s.GetShoppingListByID(ctx, listID, publicBaseURL); err != nil {
-		return nil, err
-	}
-	_, err := s.db.ExecContext(ctx, `
-		UPDATE shopping_list_items SET is_checked = FALSE, updated_at_unix = $1 WHERE list_id = $2
-	`, nowUnix, listID)
-	if err != nil {
-		return nil, err
-	}
-	_, _ = s.db.ExecContext(ctx, `UPDATE shopping_lists SET updated_at_unix = $1 WHERE id = $2`, nowUnix, listID)
-	return s.GetShoppingListByID(ctx, listID, publicBaseURL)
-}
-
-func (s *Store) SetShoppingListShareLink(ctx context.Context, listID, shareToken string, editable bool, nowUnix int64) error {
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE shopping_lists
-		SET share_token = $1, share_editable = $2, updated_at_unix = $3
-		WHERE id = $4
-	`, nullableString(shareToken), editable, nowUnix, listID)
-	if err != nil {
-		return err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	it.IsChecked, it.UpdatedAtUnix = checked, nowUnix
+	return it, nil
 }

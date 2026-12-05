@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:oxwald_design/oxwald_design.dart' as design;
 
 import 'package:oxwaldfood/core/models/inventory_models.dart';
 import 'package:oxwaldfood/core/theme/oxwald_theme.dart';
@@ -14,11 +15,7 @@ class InventoryScreen extends StatefulWidget {
   final FoodRepository repo;
   final VoidCallback? onOpenScanner;
 
-  const InventoryScreen({
-    super.key,
-    required this.repo,
-    this.onOpenScanner,
-  });
+  const InventoryScreen({super.key, required this.repo, this.onOpenScanner});
 
   @override
   State<InventoryScreen> createState() => _InventoryScreenState();
@@ -30,150 +27,170 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: widget.repo,
-      builder: (context, _) {
-        final now = DateTime.now();
-        final allStacks = widget.repo.allStacks;
+    return OxwaldDesignScope(
+      child: AnimatedBuilder(
+        animation: widget.repo,
+        builder: (context, _) {
+          final now = DateTime.now();
+          final allStacks = widget.repo.allStacks;
 
-        final zoneStacks = _selectedZone == null
-            ? allStacks
-            : allStacks.where((s) => s.storageZone == _selectedZone).toList();
+          final zoneStacks = _selectedZone == null
+              ? allStacks
+              : allStacks.where((s) => s.storageZone == _selectedZone).toList();
 
-        final filteredStacks = zoneStacks.where((stack) {
-          switch (_statusFilter) {
-            case _StatusFilter.all:
-              return true;
-            case _StatusFilter.urgent:
-              return stack.earliestExpiry.difference(now).inHours <= 48;
-            case _StatusFilter.opened:
-              return stack.hasAnyOpened;
-          }
-        }).toList();
+          final filteredStacks = zoneStacks.where((stack) {
+            switch (_statusFilter) {
+              case _StatusFilter.all:
+                return true;
+              case _StatusFilter.urgent:
+                return stack.earliestExpiry.difference(now).inHours <= 48;
+              case _StatusFilter.opened:
+                return stack.hasAnyOpened;
+            }
+          }).toList();
 
-        final urgentCount =
-            zoneStacks.where((s) => s.earliestExpiry.difference(now).inHours <= 48).length;
-        final openedCount = zoneStacks.where((s) => s.hasAnyOpened).length;
+          final urgentCount = zoneStacks
+              .where((s) => s.earliestExpiry.difference(now).inHours <= 48)
+              .length;
+          final openedCount = zoneStacks.where((s) => s.hasAnyOpened).length;
 
-        return RefreshIndicator(
-          color: OxwaldColors.mintCyan,
-          onRefresh: () => widget.repo.syncNow(),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-            children: [
-              // Zone Selector
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
+          return RefreshIndicator(
+            color: OxwaldColors.mintCyan,
+            onRefresh: () => widget.repo.syncNow(),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+              children: [
+                // Zone Selector
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _ZonePill(
+                        label: 'Все',
+                        icon: Icons.apps_rounded,
+                        count: allStacks.fold(0, (s, e) => s + e.totalCount),
+                        selected: _selectedZone == null,
+                        onTap: () => setState(() => _selectedZone = null),
+                      ),
+                      const SizedBox(width: 8),
+                      _ZonePill(
+                        label: 'Холодильник',
+                        icon: Icons.kitchen_rounded,
+                        count: allStacks
+                            .where(
+                              (s) => s.storageZone == StorageZoneType.fridge,
+                            )
+                            .fold(0, (s, e) => s + e.totalCount),
+                        selected: _selectedZone == StorageZoneType.fridge,
+                        onTap: () => setState(
+                          () => _selectedZone = StorageZoneType.fridge,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _ZonePill(
+                        label: 'Морозилка',
+                        icon: Icons.ac_unit_rounded,
+                        count: allStacks
+                            .where(
+                              (s) => s.storageZone == StorageZoneType.freezer,
+                            )
+                            .fold(0, (s, e) => s + e.totalCount),
+                        selected: _selectedZone == StorageZoneType.freezer,
+                        onTap: () => setState(
+                          () => _selectedZone = StorageZoneType.freezer,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _ZonePill(
+                        label: 'Полка',
+                        icon: Icons.shelves,
+                        count: allStacks
+                            .where(
+                              (s) => s.storageZone == StorageZoneType.pantry,
+                            )
+                            .fold(0, (s, e) => s + e.totalCount),
+                        selected: _selectedZone == StorageZoneType.pantry,
+                        onTap: () => setState(
+                          () => _selectedZone = StorageZoneType.pantry,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // Horizontal Expiry Timeline
+                ExpiryTimeline(
+                  stacks: zoneStacks,
+                  onSelectStack: (stack) => showProductDetailSheet(
+                    context: context,
+                    repo: widget.repo,
+                    initialStack: stack,
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // Status Filters
+                Row(
                   children: [
-                    _ZonePill(
-                      label: 'Все',
-                      icon: Icons.apps_rounded,
-                      count: allStacks.fold(0, (s, e) => s + e.totalCount),
-                      selected: _selectedZone == null,
-                      onTap: () => setState(() => _selectedZone = null),
+                    _FilterChip(
+                      label: 'Все (${zoneStacks.length})',
+                      selected: _statusFilter == _StatusFilter.all,
+                      onTap: () =>
+                          setState(() => _statusFilter = _StatusFilter.all),
                     ),
                     const SizedBox(width: 8),
-                    _ZonePill(
-                      label: 'Холодильник',
-                      icon: Icons.kitchen_rounded,
-                      count: allStacks
-                          .where((s) => s.storageZone == StorageZoneType.fridge)
-                          .fold(0, (s, e) => s + e.totalCount),
-                      selected: _selectedZone == StorageZoneType.fridge,
-                      onTap: () => setState(() => _selectedZone = StorageZoneType.fridge),
+                    _FilterChip(
+                      label: 'Срочно ≤ 2д ($urgentCount)',
+                      selected: _statusFilter == _StatusFilter.urgent,
+                      accent: OxwaldColors.roseUrgent,
+                      onTap: () =>
+                          setState(() => _statusFilter = _StatusFilter.urgent),
                     ),
                     const SizedBox(width: 8),
-                    _ZonePill(
-                      label: 'Морозилка',
-                      icon: Icons.ac_unit_rounded,
-                      count: allStacks
-                          .where((s) => s.storageZone == StorageZoneType.freezer)
-                          .fold(0, (s, e) => s + e.totalCount),
-                      selected: _selectedZone == StorageZoneType.freezer,
-                      onTap: () => setState(() => _selectedZone = StorageZoneType.freezer),
-                    ),
-                    const SizedBox(width: 8),
-                    _ZonePill(
-                      label: 'Полка',
-                      icon: Icons.shelves,
-                      count: allStacks
-                          .where((s) => s.storageZone == StorageZoneType.pantry)
-                          .fold(0, (s, e) => s + e.totalCount),
-                      selected: _selectedZone == StorageZoneType.pantry,
-                      onTap: () => setState(() => _selectedZone = StorageZoneType.pantry),
+                    _FilterChip(
+                      label: 'Вскрытые ($openedCount)',
+                      selected: _statusFilter == _StatusFilter.opened,
+                      accent: OxwaldColors.amberWarning,
+                      onTap: () =>
+                          setState(() => _statusFilter = _StatusFilter.opened),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 14),
+                const SizedBox(height: 14),
 
-              // Horizontal Expiry Timeline
-              ExpiryTimeline(
-                stacks: zoneStacks,
-                onSelectStack: (stack) => showProductDetailSheet(
-                  context: context,
-                  repo: widget.repo,
-                  initialStack: stack,
-                ),
-              ),
-              const SizedBox(height: 14),
-
-              // Status Filters
-              Row(
-                children: [
-                  _FilterChip(
-                    label: 'Все (${zoneStacks.length})',
-                    selected: _statusFilter == _StatusFilter.all,
-                    onTap: () => setState(() => _statusFilter = _StatusFilter.all),
-                  ),
-                  const SizedBox(width: 8),
-                  _FilterChip(
-                    label: 'Срочно ≤ 2д ($urgentCount)',
-                    selected: _statusFilter == _StatusFilter.urgent,
-                    accent: OxwaldColors.roseUrgent,
-                    onTap: () => setState(() => _statusFilter = _StatusFilter.urgent),
-                  ),
-                  const SizedBox(width: 8),
-                  _FilterChip(
-                    label: 'Вскрытые ($openedCount)',
-                    selected: _statusFilter == _StatusFilter.opened,
-                    accent: OxwaldColors.amberWarning,
-                    onTap: () => setState(() => _statusFilter = _StatusFilter.opened),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-
-              // Product Stack List
-              if (filteredStacks.isEmpty)
-                _EmptyInventoryPlaceholder(
-                  hasFilters: _selectedZone != null || _statusFilter != _StatusFilter.all,
-                  onResetFilters: () => setState(() {
-                    _selectedZone = null;
-                    _statusFilter = _StatusFilter.all;
-                  }),
-                  onOpenScanner: widget.onOpenScanner,
-                )
-              else
-                ...filteredStacks.map(
-                  (stack) => Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: _ProductStackCard(
-                      stack: stack,
-                      repo: widget.repo,
-                      onTap: () => showProductDetailSheet(
-                        context: context,
+                // Product Stack List
+                if (filteredStacks.isEmpty)
+                  _EmptyInventoryPlaceholder(
+                    hasFilters:
+                        _selectedZone != null ||
+                        _statusFilter != _StatusFilter.all,
+                    onResetFilters: () => setState(() {
+                      _selectedZone = null;
+                      _statusFilter = _StatusFilter.all;
+                    }),
+                    onOpenScanner: widget.onOpenScanner,
+                  )
+                else
+                  ...filteredStacks.map(
+                    (stack) => Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: _ProductStackCard(
+                        stack: stack,
                         repo: widget.repo,
-                        initialStack: stack,
+                        onTap: () => showProductDetailSheet(
+                          context: context,
+                          repo: widget.repo,
+                          initialStack: stack,
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
-          ),
-        );
-      },
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }
@@ -193,12 +210,16 @@ class _ProductStackCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final now = DateTime.now();
     final remaining = stack.earliestExpiry.difference(now);
-    final statusColor = OxwaldColors.expiryColor(remaining, isOpened: stack.hasAnyOpened);
+    final statusColor = OxwaldColors.expiryColor(
+      remaining,
+      isOpened: stack.hasAnyOpened,
+    );
     final unitToOpen = stack.pickUnitToOpen();
     final unitToFreeze = stack.pickUnitToFreeze();
     final unitToComplete = stack.pickUnitToComplete();
 
-    return Card(
+    return design.OxwaldCard(
+      padding: EdgeInsets.zero,
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
         onTap: onTap,
@@ -237,14 +258,22 @@ class _ProductStackCard extends StatelessWidget {
                               ),
                             ),
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
                               decoration: BoxDecoration(
                                 color: statusColor.withValues(alpha: 0.16),
                                 borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: statusColor.withValues(alpha: 0.45)),
+                                border: Border.all(
+                                  color: statusColor.withValues(alpha: 0.45),
+                                ),
                               ),
                               child: Text(
-                                OxwaldColors.formatRemainingRu(stack.earliestExpiry, now: now),
+                                OxwaldColors.formatRemainingRu(
+                                  stack.earliestExpiry,
+                                  now: now,
+                                ),
                                 style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w700,
@@ -258,8 +287,10 @@ class _ProductStackCard extends StatelessWidget {
                         Text(
                           [
                             stack.storageZone.titleRu,
-                            if (stack.totalWeightGrams > 0) '${stack.totalWeightGrams} г',
-                            if (stack.openedCount > 0) 'Вскрыто: ${stack.openedCount}',
+                            if (stack.totalWeightGrams > 0)
+                              '${stack.totalWeightGrams} г',
+                            if (stack.openedCount > 0)
+                              'Вскрыто: ${stack.openedCount}',
                             'до ${OxwaldColors.formatShortDateRu(stack.earliestExpiry)}',
                           ].join(' • '),
                           style: const TextStyle(
@@ -305,9 +336,11 @@ class _ProductStackCard extends StatelessWidget {
                         },
                       ),
                     ),
-                  if (unitToOpen != null && stack.storageZone != StorageZoneType.freezer)
+                  if (unitToOpen != null &&
+                      stack.storageZone != StorageZoneType.freezer)
                     const SizedBox(width: 8),
-                  if (stack.storageZone != StorageZoneType.freezer && unitToFreeze != null)
+                  if (stack.storageZone != StorageZoneType.freezer &&
+                      unitToFreeze != null)
                     Expanded(
                       child: _QuickFefoButton(
                         label: '❄ Мороз.',
@@ -331,11 +364,14 @@ class _ProductStackCard extends StatelessWidget {
                             ScaffoldMessenger.of(context).clearSnackBars();
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
-                                content: Text('Завершено: «${stack.product.title}»'),
+                                content: Text(
+                                  'Завершено: «${stack.product.title}»',
+                                ),
                                 action: SnackBarAction(
                                   label: 'Отменить',
                                   textColor: OxwaldColors.mintCyan,
-                                  onPressed: () => repo.restoreUnit(unitToComplete),
+                                  onPressed: () =>
+                                      repo.restoreUnit(unitToComplete),
                                 ),
                               ),
                             );
@@ -418,7 +454,9 @@ class _ZonePill extends StatelessWidget {
           color: selected ? OxwaldColors.primaryViolet : OxwaldColors.surface,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: selected ? OxwaldColors.primaryVioletSoft : OxwaldColors.borderViolet,
+            color: selected
+                ? OxwaldColors.primaryVioletSoft
+                : OxwaldColors.borderViolet,
           ),
         ),
         child: Row(
@@ -484,7 +522,9 @@ class _FilterChip extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: selected ? accent.withValues(alpha: 0.22) : OxwaldColors.surface,
+          color: selected
+              ? accent.withValues(alpha: 0.22)
+              : OxwaldColors.surface,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color: selected ? accent : OxwaldColors.borderViolet,
@@ -516,13 +556,9 @@ class _EmptyInventoryPlaceholder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return design.OxwaldCard(
       padding: const EdgeInsets.all(28),
-      decoration: BoxDecoration(
-        color: OxwaldColors.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: OxwaldColors.borderViolet),
-      ),
+      borderRadius: BorderRadius.circular(20),
       child: Column(
         children: [
           Icon(
@@ -532,7 +568,9 @@ class _EmptyInventoryPlaceholder extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Text(
-            hasFilters ? 'По выбранным фильтрам ничего не найдено' : 'Запасов пока нет',
+            hasFilters
+                ? 'По выбранным фильтрам ничего не найдено'
+                : 'Запасов пока нет',
             textAlign: TextAlign.center,
             style: const TextStyle(
               fontSize: 16,
@@ -546,7 +584,10 @@ class _EmptyInventoryPlaceholder extends StatelessWidget {
                 ? 'Попробуйте сбросить фильтры зоны или статуса.'
                 : 'Отсканируйте продукты после магазина или добавьте овощи из раздела «Весовые».',
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 13, color: OxwaldColors.textSecondary),
+            style: const TextStyle(
+              fontSize: 13,
+              color: OxwaldColors.textSecondary,
+            ),
           ),
           const SizedBox(height: 16),
           if (hasFilters)

@@ -17,18 +17,24 @@ type InventoryService struct {
 	pb.UnimplementedInventoryServiceServer
 	store         *store.Store
 	publicBaseURL string
+	scopes        *ScopeAuthorizer
+	notifier      *FoodNotifier
 	nowFunc       func() time.Time
 }
 
-func NewInventoryService(st *store.Store, publicBaseURL string) *InventoryService {
-	return &InventoryService{
-		store:         st,
-		publicBaseURL: strings.TrimRight(publicBaseURL, "/"),
-		nowFunc:       time.Now,
+func NewInventoryService(st *store.Store, publicBaseURL string, scopes *ScopeAuthorizer, notifiers ...*FoodNotifier) *InventoryService {
+	var notifier *FoodNotifier
+	if len(notifiers) > 0 {
+		notifier = notifiers[0]
 	}
+	return &InventoryService{store: st, publicBaseURL: strings.TrimRight(publicBaseURL, "/"), scopes: scopes, notifier: notifier, nowFunc: time.Now}
 }
 
 func (s *InventoryService) AddUnits(ctx context.Context, req *pb.AddUnitsRequest) (*pb.AddUnitsResponse, error) {
+	scope, resolved, err := s.scopes.Resolve(ctx, req.GetScope())
+	if err != nil {
+		return nil, err
+	}
 	if len(req.GetUnits()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "units must not be empty")
 	}
@@ -90,37 +96,43 @@ func (s *InventoryService) AddUnits(ctx context.Context, req *pb.AddUnitsRequest
 			UpdatedAtUnix:          nowUnix,
 		}
 
-		saved, err := s.store.InsertInventoryUnit(ctx, unit)
+		saved, err := s.store.InsertInventoryUnit(ctx, scope, unit)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, status.Error(codes.NotFound, "unit not found in the requested scope")
+		}
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "insert inventory unit: %v", err)
 		}
 		out = append(out, saved)
 	}
 
-	return &pb.AddUnitsResponse{Units: out}, nil
+	s.notifier.NotifyExpiring(ctx, resolved, out)
+	return &pb.AddUnitsResponse{Units: out, Scope: resolved}, nil
 }
 
 func (s *InventoryService) ListUnits(ctx context.Context, req *pb.ListUnitsRequest) (*pb.ListUnitsResponse, error) {
-	units, err := s.store.ListInventoryUnits(ctx, req.GetZoneFilter(), req.GetIncludeClosed())
+	scope, resolved, err := s.scopes.Resolve(ctx, req.GetScope())
+	if err != nil {
+		return nil, err
+	}
+	units, err := s.store.ListInventoryUnits(ctx, scope, req.GetZoneFilter(), req.GetIncludeClosed())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list inventory units: %v", err)
 	}
-	return &pb.ListUnitsResponse{
-		Units:          units,
-		ServerTimeUnix: s.nowFunc().Unix(),
-	}, nil
+	s.notifier.NotifyExpiring(ctx, resolved, units)
+	return &pb.ListUnitsResponse{Units: units, ServerTimeUnix: s.nowFunc().Unix(), Scope: resolved}, nil
 }
 
 func (s *InventoryService) OpenUnit(ctx context.Context, req *pb.OpenUnitRequest) (*pb.InventoryUnit, error) {
-	var (
-		unit *pb.InventoryUnit
-		err  error
-	)
-
+	scope, _, err := s.scopes.Resolve(ctx, req.GetScope())
+	if err != nil {
+		return nil, err
+	}
+	var unit *pb.InventoryUnit
 	if id := strings.TrimSpace(req.GetUnitId()); id != "" {
-		unit, err = s.store.GetInventoryUnitByID(ctx, id)
+		unit, err = s.store.GetInventoryUnitByID(ctx, scope, id)
 	} else if prodID := strings.TrimSpace(req.GetProductId()); prodID != "" {
-		unit, err = s.store.FindFEFOUnopenedUnit(ctx, prodID, req.GetStorageZone())
+		unit, err = s.store.FindFEFOUnopenedUnit(ctx, scope, prodID, req.GetStorageZone())
 	} else {
 		return nil, status.Error(codes.InvalidArgument, "unit_id or product_id is required")
 	}
@@ -150,19 +162,24 @@ func (s *InventoryService) OpenUnit(ctx context.Context, req *pb.OpenUnitRequest
 	unit.EffectiveExpiresAtUnix = computeEffectiveExpiry(unit.SealedExpiresAtUnix, nowUnix, afterOpen)
 	unit.UpdatedAtUnix = nowUnix
 
-	saved, err := s.store.SaveInventoryUnit(ctx, unit)
+	saved, err := s.store.SaveInventoryUnit(ctx, scope, unit)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "save opened unit: %v", err)
 	}
+	s.notifier.NotifyExpiring(ctx, unit.Scope, []*pb.InventoryUnit{saved})
 	return saved, nil
 }
 
 func (s *InventoryService) UnopenUnit(ctx context.Context, req *pb.UnopenUnitRequest) (*pb.InventoryUnit, error) {
+	scope, _, err := s.scopes.Resolve(ctx, req.GetScope())
+	if err != nil {
+		return nil, err
+	}
 	id := strings.TrimSpace(req.GetUnitId())
 	if id == "" {
 		return nil, status.Error(codes.InvalidArgument, "unit_id is required")
 	}
-	unit, err := s.store.GetInventoryUnitByID(ctx, id)
+	unit, err := s.store.GetInventoryUnitByID(ctx, scope, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, status.Error(codes.NotFound, "unit not found")
@@ -176,14 +193,19 @@ func (s *InventoryService) UnopenUnit(ctx context.Context, req *pb.UnopenUnitReq
 	unit.EffectiveExpiresAtUnix = unit.SealedExpiresAtUnix
 	unit.UpdatedAtUnix = nowUnix
 
-	saved, err := s.store.SaveInventoryUnit(ctx, unit)
+	saved, err := s.store.SaveInventoryUnit(ctx, scope, unit)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "save unopened unit: %v", err)
 	}
+	s.notifier.NotifyExpiring(ctx, unit.Scope, []*pb.InventoryUnit{saved})
 	return saved, nil
 }
 
 func (s *InventoryService) CompleteUnit(ctx context.Context, req *pb.CompleteUnitRequest) (*pb.InventoryUnit, error) {
+	scope, _, err := s.scopes.Resolve(ctx, req.GetScope())
+	if err != nil {
+		return nil, err
+	}
 	targetStatus := req.GetTargetStatus()
 	if targetStatus == pb.UnitStatus_UNIT_STATUS_UNSPECIFIED {
 		targetStatus = pb.UnitStatus_UNIT_STATUS_CONSUMED
@@ -192,14 +214,11 @@ func (s *InventoryService) CompleteUnit(ctx context.Context, req *pb.CompleteUni
 		return nil, status.Error(codes.InvalidArgument, "target_status must be CONSUMED or DISCARDED")
 	}
 
-	var (
-		unit *pb.InventoryUnit
-		err  error
-	)
+	var unit *pb.InventoryUnit
 	if id := strings.TrimSpace(req.GetUnitId()); id != "" {
-		unit, err = s.store.GetInventoryUnitByID(ctx, id)
+		unit, err = s.store.GetInventoryUnitByID(ctx, scope, id)
 	} else if prodID := strings.TrimSpace(req.GetProductId()); prodID != "" {
-		unit, err = s.store.FindFEFOUnitForComplete(ctx, prodID, req.GetStorageZone())
+		unit, err = s.store.FindFEFOUnitForComplete(ctx, scope, prodID, req.GetStorageZone())
 	} else {
 		return nil, status.Error(codes.InvalidArgument, "unit_id or product_id is required")
 	}
@@ -216,19 +235,24 @@ func (s *InventoryService) CompleteUnit(ctx context.Context, req *pb.CompleteUni
 	unit.ClosedAtUnix = nowUnix
 	unit.UpdatedAtUnix = nowUnix
 
-	saved, err := s.store.SaveInventoryUnit(ctx, unit)
+	saved, err := s.store.SaveInventoryUnit(ctx, scope, unit)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "complete unit: %v", err)
 	}
+	s.notifier.NotifyDepleted(ctx, saved.GetScope(), saved)
 	return saved, nil
 }
 
 func (s *InventoryService) RestoreUnit(ctx context.Context, req *pb.RestoreUnitRequest) (*pb.InventoryUnit, error) {
+	scope, _, err := s.scopes.Resolve(ctx, req.GetScope())
+	if err != nil {
+		return nil, err
+	}
 	id := strings.TrimSpace(req.GetUnitId())
 	if id == "" {
 		return nil, status.Error(codes.InvalidArgument, "unit_id is required")
 	}
-	unit, err := s.store.GetInventoryUnitByID(ctx, id)
+	unit, err := s.store.GetInventoryUnitByID(ctx, scope, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, status.Error(codes.NotFound, "unit not found")
@@ -241,27 +265,29 @@ func (s *InventoryService) RestoreUnit(ctx context.Context, req *pb.RestoreUnitR
 	unit.ClosedAtUnix = 0
 	unit.UpdatedAtUnix = nowUnix
 
-	saved, err := s.store.SaveInventoryUnit(ctx, unit)
+	saved, err := s.store.SaveInventoryUnit(ctx, scope, unit)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "restore unit: %v", err)
 	}
+	s.notifier.NotifyExpiring(ctx, unit.Scope, []*pb.InventoryUnit{saved})
 	return saved, nil
 }
 
 func (s *InventoryService) MoveToZone(ctx context.Context, req *pb.MoveToZoneRequest) (*pb.MoveToZoneResponse, error) {
+	scope, resolved, err := s.scopes.Resolve(ctx, req.GetScope())
+	if err != nil {
+		return nil, err
+	}
 	targetZone := req.GetTargetZone()
 	if targetZone == pb.StorageZone_STORAGE_ZONE_UNSPECIFIED {
 		return nil, status.Error(codes.InvalidArgument, "target_zone is required")
 	}
 
-	var (
-		unit *pb.InventoryUnit
-		err  error
-	)
+	var unit *pb.InventoryUnit
 	if id := strings.TrimSpace(req.GetUnitId()); id != "" {
-		unit, err = s.store.GetInventoryUnitByID(ctx, id)
+		unit, err = s.store.GetInventoryUnitByID(ctx, scope, id)
 	} else if prodID := strings.TrimSpace(req.GetProductId()); prodID != "" {
-		unit, err = s.store.FindFEFOUnitForMove(ctx, prodID, req.GetFromZone())
+		unit, err = s.store.FindFEFOUnitForMove(ctx, scope, prodID, req.GetFromZone())
 	} else {
 		return nil, status.Error(codes.InvalidArgument, "unit_id or product_id is required")
 	}
@@ -300,6 +326,7 @@ func (s *InventoryService) MoveToZone(ctx context.Context, req *pb.MoveToZoneReq
 				FreezePolicy:   pb.FreezePolicy_FREEZE_POLICY_FORBIDDEN,
 				WarningMessage: freezeNote,
 				Unit:           unit,
+				Scope:          resolved,
 			}, nil
 		case pb.FreezePolicy_FREEZE_POLICY_WARN_QUALITY:
 			if !req.GetForceFreeze() {
@@ -308,6 +335,7 @@ func (s *InventoryService) MoveToZone(ctx context.Context, req *pb.MoveToZoneReq
 					FreezePolicy:   pb.FreezePolicy_FREEZE_POLICY_WARN_QUALITY,
 					WarningMessage: freezeNote,
 					Unit:           unit,
+					Scope:          resolved,
 				}, nil
 			}
 		}
@@ -321,46 +349,41 @@ func (s *InventoryService) MoveToZone(ctx context.Context, req *pb.MoveToZoneReq
 		unit.EffectiveExpiresAtUnix = newExpiry
 		unit.UpdatedAtUnix = nowUnix
 
-		saved, err := s.store.SaveInventoryUnit(ctx, unit)
+		saved, err := s.store.SaveInventoryUnit(ctx, scope, unit)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "save frozen unit: %v", err)
 		}
-		return &pb.MoveToZoneResponse{
-			Moved:          true,
-			FreezePolicy:   freezePolicy,
-			WarningMessage: freezeNote,
-			Unit:           saved,
-		}, nil
+		s.notifier.NotifyExpiring(ctx, resolved, []*pb.InventoryUnit{saved})
+		return &pb.MoveToZoneResponse{Moved: true, FreezePolicy: freezePolicy,
+			WarningMessage: freezeNote, Unit: saved, Scope: resolved}, nil
 	}
 
-	// Moving to FRIDGE or PANTRY.
 	unit.StorageZone = targetZone
 	unit.UpdatedAtUnix = nowUnix
-
-	saved, err := s.store.SaveInventoryUnit(ctx, unit)
+	saved, err := s.store.SaveInventoryUnit(ctx, scope, unit)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "move unit: %v", err)
 	}
-	return &pb.MoveToZoneResponse{
-		Moved:        true,
-		FreezePolicy: freezePolicy,
-		Unit:         saved,
-	}, nil
+	s.notifier.NotifyExpiring(ctx, resolved, []*pb.InventoryUnit{saved})
+	return &pb.MoveToZoneResponse{Moved: true, FreezePolicy: freezePolicy, Unit: saved, Scope: resolved}, nil
 }
 
 func (s *InventoryService) UpdateUnit(ctx context.Context, req *pb.UpdateUnitRequest) (*pb.InventoryUnit, error) {
+	scope, _, err := s.scopes.Resolve(ctx, req.GetScope())
+	if err != nil {
+		return nil, err
+	}
 	id := strings.TrimSpace(req.GetUnitId())
 	if id == "" {
 		return nil, status.Error(codes.InvalidArgument, "unit_id is required")
 	}
-	unit, err := s.store.GetInventoryUnitByID(ctx, id)
+	unit, err := s.store.GetInventoryUnitByID(ctx, scope, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, status.Error(codes.NotFound, "unit not found")
+			return nil, scopedNotFound("unit")
 		}
 		return nil, status.Errorf(codes.Internal, "get unit: %v", err)
 	}
-
 	if req.GetSealedExpiresAtUnix() > 0 {
 		unit.SealedExpiresAtUnix = req.GetSealedExpiresAtUnix()
 		if unit.IsOpened {
@@ -373,18 +396,21 @@ func (s *InventoryService) UpdateUnit(ctx context.Context, req *pb.UpdateUnitReq
 		unit.QuantityLabel = strings.TrimSpace(req.GetQuantityLabel())
 	}
 	unit.UpdatedAtUnix = s.nowFunc().Unix()
-
-	saved, err := s.store.SaveInventoryUnit(ctx, unit)
+	saved, err := s.store.SaveInventoryUnit(ctx, scope, unit)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "update unit: %v", err)
 	}
+	s.notifier.NotifyExpiring(ctx, unit.Scope, []*pb.InventoryUnit{saved})
 	return saved, nil
 }
 
 func (s *InventoryService) SyncSnapshot(ctx context.Context, req *pb.SyncSnapshotRequest) (*pb.SyncSnapshotResponse, error) {
+	scope, resolved, err := s.scopes.Resolve(ctx, req.GetScope())
+	if err != nil {
+		return nil, err
+	}
 	since := req.GetSinceUnix()
-
-	units, err := s.store.ListInventoryUnitsForSync(ctx, since)
+	units, err := s.store.ListInventoryUnitsForSync(ctx, scope, since)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sync units: %v", err)
 	}
@@ -396,18 +422,13 @@ func (s *InventoryService) SyncSnapshot(ctx context.Context, req *pb.SyncSnapsho
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sync categories: %v", err)
 	}
-	lists, err := s.store.ListShoppingLists(ctx, s.publicBaseURL)
+	lists, err := s.store.ListShoppingLists(ctx, scope, s.publicBaseURL)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sync shopping lists: %v", err)
 	}
-
-	return &pb.SyncSnapshotResponse{
-		Units:           units,
-		CatalogProducts: products,
-		Categories:      categories,
-		ShoppingLists:   lists,
-		ServerTimeUnix:  s.nowFunc().Unix(),
-	}, nil
+	s.notifier.NotifyExpiring(ctx, resolved, units)
+	return &pb.SyncSnapshotResponse{Units: units, CatalogProducts: products, Categories: categories,
+		ShoppingLists: lists, ServerTimeUnix: s.nowFunc().Unix(), Scope: resolved}, nil
 }
 
 func computeEffectiveExpiry(sealedUnix, openedUnix int64, afterOpenHours int32) int64 {

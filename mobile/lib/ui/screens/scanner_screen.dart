@@ -10,7 +10,9 @@ import 'package:oxwaldfood/core/parsers/date_ocr_parser.dart';
 import 'package:oxwaldfood/core/theme/oxwald_theme.dart';
 import 'package:oxwaldfood/data/local/local_db.dart';
 import 'package:oxwaldfood/data/repository/food_repository.dart';
+import 'package:oxwaldfood/ecosystem/food_quick_actions.dart';
 import 'package:oxwaldfood/gen/oxwaldfood/v1/oxwaldfood.pb.dart' as pb;
+import 'package:oxwaldfood/ui/product_title_validation.dart';
 
 class _QueuedScanItem {
   final CatalogProductModel product;
@@ -30,10 +32,23 @@ class _QueuedScanItem {
   });
 }
 
+typedef ScannerCameraBuilder =
+    Widget Function(
+      BuildContext context,
+      Future<void> Function(String rawCode) onDetect,
+    );
+
 class ScannerScreen extends StatefulWidget {
   final FoodRepository repo;
+  final ScannerCameraBuilder? cameraBuilder;
+  final FoodScanRequest? scanRequest;
 
-  const ScannerScreen({super.key, required this.repo});
+  const ScannerScreen({
+    super.key,
+    required this.repo,
+    this.cameraBuilder,
+    this.scanRequest,
+  });
 
   @override
   State<ScannerScreen> createState() => _ScannerScreenState();
@@ -55,9 +70,11 @@ class _ScannerScreenState extends State<ScannerScreen> {
   bool _conveyorMode = true;
   bool _trayExpanded = true;
   bool _processing = false;
+  bool _flushingConveyor = false;
   bool _torchOn = false;
-  String? _lastScannedRaw;
-  DateTime? _lastScanAt;
+  String? _lastAutomaticRaw;
+  final List<FoodScanRequest> _incomingScanQueue = [];
+  bool _incomingScanScheduled = false;
 
   // Step-up Chestny Znak state
   ScanResolutionModel? _pendingChestnyZnak;
@@ -66,27 +83,79 @@ class _ScannerScreenState extends State<ScannerScreen> {
   final List<_QueuedScanItem> _conveyorQueue = [];
 
   @override
+  void initState() {
+    super.initState();
+    final request = widget.scanRequest;
+    if (request != null) _queueIncomingScan(request);
+  }
+
+  @override
+  void didUpdateWidget(covariant ScannerScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final request = widget.scanRequest;
+    if (request != null && !identical(oldWidget.scanRequest, request)) {
+      _queueIncomingScan(request);
+    }
+  }
+
+  bool _isCurrentRequest(FoodScanRequest? request) =>
+      request == null || request.scope == widget.repo.selectedScope;
+
+  void _queueIncomingScan(FoodScanRequest request) {
+    if (request.barcode.trim().isEmpty || !_isCurrentRequest(request)) return;
+    _incomingScanQueue.add(request);
+    _scheduleIncomingScan();
+  }
+
+  void _scheduleIncomingScan() {
+    if (!mounted || _incomingScanQueue.isEmpty || _incomingScanScheduled) {
+      return;
+    }
+    _incomingScanScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _incomingScanScheduled = false;
+      unawaited(_processNextIncomingScan());
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  Future<void> _processNextIncomingScan() async {
+    if (!mounted || _processing) return;
+    while (mounted && _incomingScanQueue.isNotEmpty && !_processing) {
+      final request = _incomingScanQueue.removeAt(0);
+      if (!_isCurrentRequest(request)) continue;
+      await _handleBarcode(
+        request.barcode,
+        isUserInitiated: true,
+        scanRequest: request,
+      );
+    }
+  }
+
+  @override
   void dispose() {
+    _incomingScanQueue.clear();
     _scannerController.dispose();
     super.dispose();
   }
 
-  Future<void> _handleBarcode(String rawCode) async {
+  Future<void> _handleBarcode(
+    String rawCode, {
+    bool isUserInitiated = false,
+    FoodScanRequest? scanRequest,
+  }) async {
     final trimmed = rawCode.trim();
-    if (trimmed.isEmpty || _processing) return;
-
-    final now = DateTime.now();
-    if (_lastScannedRaw == trimmed &&
-        _lastScanAt != null &&
-        now.difference(_lastScanAt!).inMilliseconds < 1800) {
+    if (trimmed.isEmpty || _processing || !_isCurrentRequest(scanRequest)) {
       return;
     }
 
-    setState(() {
-      _processing = true;
-      _lastScannedRaw = trimmed;
-      _lastScanAt = now;
-    });
+    // Camera plugins can emit the same barcode on every frame, including after
+    // the old time-based cooldown. Only another code or an explicit user action
+    // starts a new automatic scan of the same code.
+    if (!isUserInitiated && _lastAutomaticRaw == trimmed) return;
+    if (!isUserInitiated || scanRequest != null) _lastAutomaticRaw = trimmed;
+
+    setState(() => _processing = true);
 
     try {
       final expectedGtin = _pendingChestnyZnak?.extractedGtin ?? '';
@@ -94,8 +163,8 @@ class _ScannerScreenState extends State<ScannerScreen> {
         trimmed,
         expectedGtin: expectedGtin,
       );
-      if (!mounted) return;
-      await _processScanResolution(resolved);
+      if (!mounted || !_isCurrentRequest(scanRequest)) return;
+      await _processScanResolution(resolved, scanRequest: scanRequest);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -103,11 +172,19 @@ class _ScannerScreenState extends State<ScannerScreen> {
         );
       }
     } finally {
-      if (mounted) setState(() => _processing = false);
+      if (mounted) {
+        setState(() => _processing = false);
+        _scheduleIncomingScan();
+      }
     }
   }
 
-  Future<void> _processScanResolution(ScanResolutionModel res) async {
+  Future<void> _processScanResolution(
+    ScanResolutionModel res, {
+    FoodScanRequest? scanRequest,
+  }) async {
+    if (!_isCurrentRequest(scanRequest)) return;
+
     // 1. Weighted store barcode (20-29) not yet bound to a weighted product
     if (res.detectedType == pb.ScanCodeType.SCAN_CODE_TYPE_WEIGHTED_STORE &&
         !res.foundInCatalog &&
@@ -125,6 +202,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
           expiresAt: DateTime.now().add(Duration(days: autoDays)),
           weightGrams: res.weightGrams,
         ),
+        scanRequest: scanRequest,
       );
       return;
     }
@@ -153,8 +231,11 @@ class _ScannerScreenState extends State<ScannerScreen> {
       final picked = await _showExpiryAndOcrSheet(
         product: product,
         initialZone: finalZone,
-        suggestedDate: finalExpiry ??
-            DateTime.now().add(Duration(days: product.shelfDaysForZone(finalZone))),
+        suggestedDate:
+            finalExpiry ??
+            DateTime.now().add(
+              Duration(days: product.shelfDaysForZone(finalZone)),
+            ),
       );
       if (picked == null || !mounted) return;
       finalExpiry = picked.$1;
@@ -170,11 +251,16 @@ class _ScannerScreenState extends State<ScannerScreen> {
         serialCode: res.serialCode,
         hasChestnyZnak: res.chestnyZnakVerified,
       ),
+      scanRequest: scanRequest,
     );
   }
 
-  Future<void> _commitOrEnqueue(_QueuedScanItem item) async {
-    if (_conveyorMode) {
+  Future<void> _commitOrEnqueue(
+    _QueuedScanItem item, {
+    FoodScanRequest? scanRequest,
+  }) async {
+    if (!_isCurrentRequest(scanRequest)) return;
+    if (_conveyorMode || scanRequest != null) {
       setState(() {
         _conveyorQueue.add(item);
         _trayExpanded = true;
@@ -209,23 +295,42 @@ class _ScannerScreenState extends State<ScannerScreen> {
   }
 
   Future<void> _flushConveyorQueue() async {
-    if (_conveyorQueue.isEmpty) return;
+    if (_flushingConveyor || _conveyorQueue.isEmpty) return;
     final items = List<_QueuedScanItem>.from(_conveyorQueue);
-    for (final item in items) {
-      await widget.repo.addUnit(
-        product: item.product,
-        storageZone: item.zone,
-        sealedExpiresAt: item.expiresAt,
-        weightGrams: item.weightGrams,
-        serialCode: item.serialCode,
-        hasChestnyZnak: item.hasChestnyZnak,
+    setState(() => _flushingConveyor = true);
+
+    try {
+      await widget.repo.addUnits(
+        items
+            .map(
+              (item) => LocalUnitInput(
+                product: item.product,
+                storageZone: item.zone,
+                sealedExpiresAt: item.expiresAt,
+                weightGrams: item.weightGrams,
+                serialCode: item.serialCode,
+                hasChestnyZnak: item.hasChestnyZnak,
+              ),
+            )
+            .toList(),
       );
-    }
-    setState(() => _conveyorQueue.clear());
-    if (mounted) {
+      if (!mounted) return;
+      setState(() {
+        _conveyorQueue.removeWhere((item) => items.contains(item));
+      });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('✓ Разложено по зонам: ${items.length} позиций')),
+        SnackBar(
+          content: Text('✓ Разложено по зонам: ${items.length} позиций'),
+        ),
       );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось разложить пакет: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _flushingConveyor = false);
     }
   }
 
@@ -238,8 +343,11 @@ class _ScannerScreenState extends State<ScannerScreen> {
     final picked = await _showExpiryAndOcrSheet(
       product: prod,
       initialZone: pending.suggestedZone,
-      suggestedDate: pending.suggestedExpiresAt ??
-          DateTime.now().add(Duration(days: prod.shelfDaysForZone(pending.suggestedZone))),
+      suggestedDate:
+          pending.suggestedExpiresAt ??
+          DateTime.now().add(
+            Duration(days: prod.shelfDaysForZone(pending.suggestedZone)),
+          ),
     );
     if (picked == null || !mounted) return;
     await _commitOrEnqueue(
@@ -256,8 +364,9 @@ class _ScannerScreenState extends State<ScannerScreen> {
     required String pluPrefix,
     required int weightGrams,
   }) async {
-    final weightedProducts =
-        widget.repo.catalogProducts.where((p) => p.isWeighted).toList();
+    final weightedProducts = widget.repo.catalogProducts
+        .where((p) => p.isWeighted)
+        .toList();
     String search = '';
 
     return showModalBottomSheet<CatalogProductModel>(
@@ -267,9 +376,11 @@ class _ScannerScreenState extends State<ScannerScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
           final filtered = weightedProducts
-              .where((p) =>
-                  search.isEmpty ||
-                  p.title.toLowerCase().contains(search.toLowerCase()))
+              .where(
+                (p) =>
+                    search.isEmpty ||
+                    p.title.toLowerCase().contains(search.toLowerCase()),
+              )
               .toList();
 
           return Padding(
@@ -291,7 +402,10 @@ class _ScannerScreenState extends State<ScannerScreen> {
                   const SizedBox(height: 4),
                   Text(
                     'PLU: $pluPrefix • Вес: $weightGrams г. Запомним один раз — дальше будет автоматически!',
-                    style: const TextStyle(fontSize: 13, color: OxwaldColors.textSecondary),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: OxwaldColors.textSecondary,
+                    ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -310,7 +424,10 @@ class _ScannerScreenState extends State<ScannerScreen> {
                         return ListTile(
                           title: Text(p.displayName),
                           subtitle: Text(p.categoryTitleRu),
-                          trailing: const Icon(Icons.link_rounded, color: OxwaldColors.mintCyan),
+                          trailing: const Icon(
+                            Icons.link_rounded,
+                            color: OxwaldColors.mintCyan,
+                          ),
                           onTap: () async {
                             await widget.repo.bindWeightedCode(
                               pluPrefix: pluPrefix,
@@ -331,13 +448,16 @@ class _ScannerScreenState extends State<ScannerScreen> {
     );
   }
 
-  Future<CatalogProductModel?> _showCreateProductSheet({required String gtin}) async {
+  Future<CatalogProductModel?> _showCreateProductSheet({
+    required String gtin,
+  }) async {
     final titleCtrl = TextEditingController();
     final brandCtrl = TextEditingController();
     final cats = widget.repo.categories.isNotEmpty
         ? widget.repo.categories
         : LocalDb.defaultCategories;
     CategoryModel selectedCategory = cats.first;
+    String? titleError;
 
     return showModalBottomSheet<CatalogProductModel>(
       context: context,
@@ -375,19 +495,31 @@ class _ScannerScreenState extends State<ScannerScreen> {
               TextField(
                 controller: titleCtrl,
                 autofocus: true,
-                decoration: const InputDecoration(labelText: 'Название продукта'),
+                onChanged: (_) {
+                  if (titleError != null) {
+                    setModalState(() => titleError = null);
+                  }
+                },
+                decoration: InputDecoration(
+                  labelText: 'Название продукта',
+                  errorText: titleError,
+                ),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: brandCtrl,
-                decoration: const InputDecoration(labelText: 'Бренд (необязательно)'),
+                decoration: const InputDecoration(
+                  labelText: 'Бренд (необязательно)',
+                ),
               ),
               const SizedBox(height: 10),
               DropdownButtonFormField<CategoryModel>(
                 initialValue: selectedCategory,
                 decoration: const InputDecoration(labelText: 'Категория'),
                 items: cats
-                    .map((c) => DropdownMenuItem(value: c, child: Text(c.titleRu)))
+                    .map(
+                      (c) => DropdownMenuItem(value: c, child: Text(c.titleRu)),
+                    )
                     .toList(),
                 onChanged: (v) {
                   if (v != null) setModalState(() => selectedCategory = v);
@@ -396,7 +528,12 @@ class _ScannerScreenState extends State<ScannerScreen> {
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: () async {
-                  if (titleCtrl.text.trim().isEmpty) return;
+                  if (!isValidProductTitle(titleCtrl.text)) {
+                    setModalState(() {
+                      titleError = 'Введите название, а не только цифры';
+                    });
+                    return;
+                  }
                   final created = await widget.repo.createLocalProduct(
                     title: titleCtrl.text.trim(),
                     brand: brandCtrl.text.trim(),
@@ -442,12 +579,18 @@ class _ScannerScreenState extends State<ScannerScreen> {
             children: [
               Text(
                 product.displayName,
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
               const SizedBox(height: 4),
               const Text(
                 'Укажите срок годности с упаковки или распознайте его камерой (on-device OCR)',
-                style: TextStyle(fontSize: 12, color: OxwaldColors.textSecondary),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: OxwaldColors.textSecondary,
+                ),
               ),
               const SizedBox(height: 14),
 
@@ -476,12 +619,16 @@ class _ScannerScreenState extends State<ScannerScreen> {
                             setModalState(() => ocrBusy = false);
                             return;
                           }
-                          final inputImage = InputImage.fromFilePath(photo.path);
+                          final inputImage = InputImage.fromFilePath(
+                            photo.path,
+                          );
                           final recognizer = TextRecognizer(
                             script: TextRecognitionScript.latin,
                           );
                           try {
-                            final recognized = await recognizer.processImage(inputImage);
+                            final recognized = await recognizer.processImage(
+                              inputImage,
+                            );
                             final parsed = DateOcrParser.parse(recognized.text);
                             if (parsed != null) {
                               setModalState(() {
@@ -535,8 +682,13 @@ class _ScannerScreenState extends State<ScannerScreen> {
               // Date picker row
               ListTile(
                 tileColor: OxwaldColors.surfaceElevated,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                leading: const Icon(Icons.event_rounded, color: OxwaldColors.electricBlue),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                leading: const Icon(
+                  Icons.event_rounded,
+                  color: OxwaldColors.electricBlue,
+                ),
                 title: const Text('Годен до'),
                 subtitle: Text(
                   OxwaldColors.formatShortDateRu(selectedDate),
@@ -548,7 +700,10 @@ class _ScannerScreenState extends State<ScannerScreen> {
                 ),
                 trailing: const Text(
                   'Изменить',
-                  style: TextStyle(color: OxwaldColors.electricBlue, fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    color: OxwaldColors.electricBlue,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 onTap: () async {
                   final picked = await showDatePicker(
@@ -559,7 +714,13 @@ class _ScannerScreenState extends State<ScannerScreen> {
                   );
                   if (picked != null) {
                     setModalState(
-                      () => selectedDate = DateTime(picked.year, picked.month, picked.day, 23, 59),
+                      () => selectedDate = DateTime(
+                        picked.year,
+                        picked.month,
+                        picked.day,
+                        23,
+                        59,
+                      ),
                     );
                   }
                 },
@@ -573,7 +734,9 @@ class _ScannerScreenState extends State<ScannerScreen> {
                   return ActionChip(
                     label: Text('+$daysд'),
                     onPressed: () => setModalState(
-                      () => selectedDate = DateTime.now().add(Duration(days: days)),
+                      () => selectedDate = DateTime.now().add(
+                        Duration(days: days),
+                      ),
                     ),
                   );
                 }).toList(),
@@ -583,19 +746,32 @@ class _ScannerScreenState extends State<ScannerScreen> {
               SegmentedButton<StorageZoneType>(
                 showSelectedIcon: false,
                 segments: const [
-                  ButtonSegment(value: StorageZoneType.fridge, label: Text('Холод.')),
-                  ButtonSegment(value: StorageZoneType.pantry, label: Text('Полка')),
-                  ButtonSegment(value: StorageZoneType.freezer, label: Text('Мороз.')),
+                  ButtonSegment(
+                    value: StorageZoneType.fridge,
+                    label: Text('Холод.'),
+                  ),
+                  ButtonSegment(
+                    value: StorageZoneType.pantry,
+                    label: Text('Полка'),
+                  ),
+                  ButtonSegment(
+                    value: StorageZoneType.freezer,
+                    label: Text('Мороз.'),
+                  ),
                 ],
                 selected: {selectedZone},
-                onSelectionChanged: (s) => setModalState(() => selectedZone = s.first),
+                onSelectionChanged: (s) =>
+                    setModalState(() => selectedZone = s.first),
               ),
               const SizedBox(height: 16),
 
               FilledButton.icon(
-                onPressed: () => Navigator.of(ctx).pop((selectedDate, selectedZone)),
+                onPressed: () =>
+                    Navigator.of(ctx).pop((selectedDate, selectedZone)),
                 icon: const Icon(Icons.check_rounded),
-                label: Text(_conveyorMode ? 'Добавить в пакет' : 'Добавить в запасы'),
+                label: Text(
+                  _conveyorMode ? 'Добавить в пакет' : 'Добавить в запасы',
+                ),
               ),
             ],
           ),
@@ -630,7 +806,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
       ),
     );
     if (raw != null && raw.isNotEmpty) {
-      await _handleBarcode(raw);
+      await _handleBarcode(raw, isUserInitiated: true);
     }
   }
 
@@ -640,39 +816,47 @@ class _ScannerScreenState extends State<ScannerScreen> {
       children: [
         // Live Camera Viewfinder
         Positioned.fill(
-          child: MobileScanner(
-            controller: _scannerController,
-            onDetect: (capture) {
-              final raw = capture.barcodes.firstOrNull?.rawValue;
-              if (raw != null && raw.isNotEmpty) {
-                _handleBarcode(raw);
-              }
-            },
-            errorBuilder: (context, error, child) => Container(
-              color: OxwaldColors.background,
-              alignment: Alignment.center,
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.videocam_off_rounded,
-                      size: 48, color: OxwaldColors.textSecondary),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Камера недоступна или не выдано разрешение',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+          child:
+              widget.cameraBuilder?.call(context, _handleBarcode) ??
+              MobileScanner(
+                controller: _scannerController,
+                onDetect: (capture) {
+                  final raw = capture.barcodes.firstOrNull?.rawValue;
+                  if (raw != null && raw.isNotEmpty) {
+                    _handleBarcode(raw);
+                  }
+                },
+                errorBuilder: (context, error, child) => Container(
+                  color: OxwaldColors.background,
+                  alignment: Alignment.center,
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.videocam_off_rounded,
+                        size: 48,
+                        color: OxwaldColors.textSecondary,
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Камера недоступна или не выдано разрешение',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: _showManualCodeDialog,
+                        icon: const Icon(Icons.keyboard_rounded),
+                        label: const Text('Ввести штрихкод вручную'),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: _showManualCodeDialog,
-                    icon: const Icon(Icons.keyboard_rounded),
-                    label: const Text('Ввести штрихкод вручную'),
-                  ),
-                ],
+                ),
               ),
-            ),
-          ),
         ),
 
         // Center Reticle Frame
@@ -702,7 +886,10 @@ class _ScannerScreenState extends State<ScannerScreen> {
           child: Column(
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: OxwaldColors.background.withValues(alpha: 0.88),
                   borderRadius: BorderRadius.circular(16),
@@ -710,13 +897,19 @@ class _ScannerScreenState extends State<ScannerScreen> {
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.shopping_bag_rounded,
-                        color: OxwaldColors.mintCyan, size: 18),
+                    const Icon(
+                      Icons.shopping_bag_rounded,
+                      color: OxwaldColors.mintCyan,
+                      size: 18,
+                    ),
                     const SizedBox(width: 8),
                     const Expanded(
                       child: Text(
                         'Разбор пакета',
-                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
                       ),
                     ),
                     Switch(
@@ -726,8 +919,12 @@ class _ScannerScreenState extends State<ScannerScreen> {
                     IconButton(
                       tooltip: 'Фонарик',
                       icon: Icon(
-                        _torchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded,
-                        color: _torchOn ? OxwaldColors.amberWarning : OxwaldColors.textSecondary,
+                        _torchOn
+                            ? Icons.flash_on_rounded
+                            : Icons.flash_off_rounded,
+                        color: _torchOn
+                            ? OxwaldColors.amberWarning
+                            : OxwaldColors.textSecondary,
                       ),
                       onPressed: () {
                         _scannerController.toggleTorch();
@@ -736,7 +933,10 @@ class _ScannerScreenState extends State<ScannerScreen> {
                     ),
                     IconButton(
                       tooltip: 'Ввести вручную',
-                      icon: const Icon(Icons.keyboard_rounded, color: OxwaldColors.textPrimary),
+                      icon: const Icon(
+                        Icons.keyboard_rounded,
+                        color: OxwaldColors.textPrimary,
+                      ),
                       onPressed: _showManualCodeDialog,
                     ),
                   ],
@@ -751,39 +951,56 @@ class _ScannerScreenState extends State<ScannerScreen> {
                   decoration: BoxDecoration(
                     color: OxwaldColors.surface.withValues(alpha: 0.96),
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: OxwaldColors.mintCyan, width: 1.5),
+                    border: Border.all(
+                      color: OxwaldColors.mintCyan,
+                      width: 1.5,
+                    ),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Row(
                         children: [
-                          const Icon(Icons.qr_code_2_rounded, color: OxwaldColors.mintCyan),
+                          const Icon(
+                            Icons.qr_code_2_rounded,
+                            color: OxwaldColors.mintCyan,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              _pendingChestnyZnak!.product?.title ?? 'Маркированный товар',
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                              _pendingChestnyZnak!.product?.title ??
+                                  'Маркированный товар',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14,
+                              ),
                             ),
                           ),
                           IconButton(
                             visualDensity: VisualDensity.compact,
                             icon: const Icon(Icons.close_rounded, size: 18),
-                            onPressed: () => setState(() => _pendingChestnyZnak = null),
+                            onPressed: () =>
+                                setState(() => _pendingChestnyZnak = null),
                           ),
                         ],
                       ),
                       const SizedBox(height: 4),
                       const Text(
                         'Для этого продукта нужен Честный ЗНАК — наведите на квадратный DataMatrix',
-                        style: TextStyle(fontSize: 12, color: OxwaldColors.textSecondary),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: OxwaldColors.textSecondary,
+                        ),
                       ),
                       const SizedBox(height: 8),
                       Align(
                         alignment: Alignment.centerRight,
                         child: TextButton.icon(
                           onPressed: _fallbackFromChestnyZnak,
-                          icon: const Icon(Icons.edit_calendar_rounded, size: 16),
+                          icon: const Icon(
+                            Icons.edit_calendar_rounded,
+                            size: 16,
+                          ),
                           label: const Text('Код стёрт → ввести вручную'),
                         ),
                       ),
@@ -815,13 +1032,19 @@ class _ScannerScreenState extends State<ScannerScreen> {
                     onTap: () => setState(() => _trayExpanded = !_trayExpanded),
                     child: Row(
                       children: [
-                        const Icon(Icons.inventory_2_rounded,
-                            color: OxwaldColors.primaryVioletSoft, size: 18),
+                        const Icon(
+                          Icons.inventory_2_rounded,
+                          color: OxwaldColors.primaryVioletSoft,
+                          size: 18,
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             'В пакете: ${_conveyorQueue.length} шт.',
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                            ),
                           ),
                         ),
                         Icon(
@@ -850,16 +1073,23 @@ class _ScannerScreenState extends State<ScannerScreen> {
                               item.product.title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                             subtitle: Text(
                               '${item.zone.titleRu} • до ${OxwaldColors.formatNumericDate(item.expiresAt)}'
                               '${item.hasChestnyZnak ? ' • ЧЗ ✓' : ''}',
-                              style: const TextStyle(fontSize: 11, color: OxwaldColors.textMuted),
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: OxwaldColors.textMuted,
+                              ),
                             ),
                             trailing: IconButton(
                               icon: const Icon(Icons.close_rounded, size: 16),
-                              onPressed: () => setState(() => _conveyorQueue.removeAt(i)),
+                              onPressed: () =>
+                                  setState(() => _conveyorQueue.removeAt(i)),
                             ),
                           );
                         },
@@ -869,13 +1099,28 @@ class _ScannerScreenState extends State<ScannerScreen> {
                     SizedBox(
                       width: double.infinity,
                       child: FilledButton.icon(
+                        key: const Key('flush-conveyor'),
                         style: FilledButton.styleFrom(
                           backgroundColor: OxwaldColors.mintCyan,
                           foregroundColor: const Color(0xFF06201D),
                         ),
-                        onPressed: _flushConveyorQueue,
-                        icon: const Icon(Icons.done_all_rounded),
-                        label: const Text('Разложить всё по зонам'),
+                        onPressed: _flushingConveyor
+                            ? null
+                            : _flushConveyorQueue,
+                        icon: _flushingConveyor
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.done_all_rounded),
+                        label: Text(
+                          _flushingConveyor
+                              ? 'Раскладываем…'
+                              : 'Разложить всё по зонам',
+                        ),
                       ),
                     ),
                   ] else if (_trayExpanded)
@@ -883,7 +1128,10 @@ class _ScannerScreenState extends State<ScannerScreen> {
                       padding: EdgeInsets.only(top: 6),
                       child: Text(
                         'Сканируйте товары подряд: EAN-13, Честный ЗНАК или весовые 20–29',
-                        style: TextStyle(fontSize: 12, color: OxwaldColors.textMuted),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: OxwaldColors.textMuted,
+                        ),
                       ),
                     ),
                 ],

@@ -30,8 +30,6 @@ func Open(t *testing.T) *store.Store {
 			`DELETE FROM shopping_list_items`,
 			`DELETE FROM shopping_lists`,
 			`DELETE FROM store_weighted_codes`,
-			`DELETE FROM pairing_codes`,
-			`DELETE FROM devices`,
 			`DELETE FROM products_catalog WHERE source <> 'seed'`,
 		}
 		for _, stmt := range resetStmts {

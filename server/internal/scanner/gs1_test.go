@@ -198,3 +198,35 @@ func TestChestnyZnakClient_Lookup(t *testing.T) {
 		t.Fatalf("unexpected product name: %q", res.ProductName)
 	}
 }
+
+func TestOpenFoodFactsClientRejectsNumericOnlyTitle(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","product":{"product_name":"123456"}}`))
+	}))
+	defer srv.Close()
+
+	client := NewOpenFoodFactsClient("", "")
+	client.BaseURL = srv.URL
+	if prod, err := client.Lookup(context.Background(), "4607025392405"); err == nil || prod != nil {
+		t.Fatalf("numeric-only OFF title must be ignored: product=%+v err=%v", prod, err)
+	}
+
+	for _, title := range []string{"365 дней", "Молоко 3.2%"} {
+		if !IsValidProductTitle(title) {
+			t.Errorf("valid title rejected: %q", title)
+		}
+	}
+}
+
+func TestMapOFFCategoriesToSemiFinished(t *testing.T) {
+	for _, tags := range [][]string{
+		{"en:prepared-meals"},
+		{"en:frozen-foods", "en:dumplings"},
+		{"ru:пельмени"},
+	} {
+		if got := MapOFFCategoriesToSlug(tags); got != "semi_finished" {
+			t.Errorf("tags %v: got %q, want semi_finished", tags, got)
+		}
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -123,8 +124,8 @@ func (c *OpenFoodFactsClient) Lookup(ctx context.Context, gtin string) (*Externa
 		strings.TrimSpace(parsed.Product.GenericNameRu),
 		strings.TrimSpace(parsed.Product.GenericName),
 	)
-	if title == "" {
-		return nil, errors.New("product has no title")
+	if !IsValidProductTitle(title) {
+		return nil, errors.New("product has no valid title")
 	}
 
 	var localImageURL string
@@ -251,6 +252,21 @@ func extractNutriment(m map[string]any, keys ...string) float64 {
 	return 0
 }
 
+// IsValidProductTitle rejects empty and numeric-only external product names
+// while retaining legitimate names that combine digits and letters.
+func IsValidProductTitle(title string) bool {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return false
+	}
+	for _, r := range title {
+		if unicode.IsLetter(r) {
+			return true
+		}
+	}
+	return false
+}
+
 // MapOFFCategoriesToSlug maps OpenFoodFacts category tags to our internal category slugs.
 // More specific tags take precedence over broad parent tags (e.g. en:cheeses over en:dairies).
 func MapOFFCategoriesToSlug(tags []string) string {
@@ -278,6 +294,8 @@ func MapOFFCategoriesToSlug(tags []string) string {
 	}
 
 	switch {
+	case hasAny("en:semi-finished-products", "en:prepared-meals", "en:ready-meals", "en:frozen-ready-meals", "en:dumplings", "en:pelmeni", "ru:полуфабрикаты", "ru:пельмени", "ru:вареники"):
+		return "semi_finished"
 	case hasAny("en:cheeses", "en:hard-cheeses", "en:semi-hard-cheeses", "ru:сыры"):
 		return "hard_cheese"
 	case hasAny("en:butters", "en:dairy-spreads", "ru:сливочное-масло"):
