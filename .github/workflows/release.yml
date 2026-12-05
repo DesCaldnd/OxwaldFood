@@ -113,7 +113,7 @@ jobs:
           PY
           python -B -m unittest discover -s tools/tests -p 'test_*.py'
       - uses: ./.github/actions/flutter-toolchain
-      - uses: actions/setup-go@4b73464bb391d4059cc26bafc5d258a2c19043a2 # v6.2.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
