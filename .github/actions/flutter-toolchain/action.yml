@@ -14,8 +14,28 @@ runs:
       if: runner.os == 'Linux'
       shell: bash
       run: |
-        sudo apt-get update -q
-        sudo apt-get install -y --no-install-recommends libglu1-mesa unzip xz-utils
+        packages=(libglu1-mesa unzip xz-utils)
+        missing=()
+        for package in "${packages[@]}"; do
+          if [[ "$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true)" != "install ok installed" ]]; then
+            missing+=("$package")
+          fi
+        done
+        if (( ${#missing[@]} == 0 )); then
+          echo "Linux runtime dependencies are already installed."
+          exit 0
+        fi
+        if (( EUID == 0 )); then
+          apt=(apt-get)
+        elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+          apt=(sudo -n apt-get)
+        else
+          printf 'Missing Linux runtime dependencies: %s\n' "${missing[*]}" >&2
+          echo 'Install them in the runner image or provide root/passwordless sudo; no-new-privileges prevents sudo elevation.' >&2
+          exit 1
+        fi
+        "${apt[@]}" update -q
+        "${apt[@]}" install -y --no-install-recommends "${missing[@]}"
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
       with:
         python-version: '3.13'

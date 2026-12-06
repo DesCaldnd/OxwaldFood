@@ -5,6 +5,7 @@ analyzer:
     - build/**
     - android/**
     - lib/gen/**
+    - third_party/oxwald_proto/**
 
 linter:
   rules:

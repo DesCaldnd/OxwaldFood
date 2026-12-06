@@ -40,7 +40,7 @@ jobs:
           github.ref == 'refs/heads/main' &&
           github.actor == 'DesCaldnd' &&
           github.triggering_actor == 'DesCaldnd' }}
-    runs-on: oxwald-k3s
+    runs-on: oxwaldfood-public-k3s
     environment: android-release
     timeout-minutes: 75
     defaults:
@@ -113,7 +113,7 @@ jobs:
           PY
           python -B -m unittest discover -s tools/tests -p 'test_*.py'
       - uses: ./.github/actions/flutter-toolchain
-      - uses: actions/setup-go@4b73464bb391d4059cc26bafc5d258a2c19043a2 # v6.2.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
@@ -125,7 +125,11 @@ jobs:
           flutter test --no-pub
       - name: Run reviewed Go race checks
         working-directory: server
-        run: go test -race ./...
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          command -v gcc
+          go test -race ./...
       - name: Build signed release APK
         working-directory: mobile
         env:

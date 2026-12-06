@@ -150,11 +150,14 @@ class RegistrationTests(unittest.TestCase):
 
 class FoodTrustAnchorTests(unittest.TestCase):
     def test_public_raw32_matches_private_over_local_test_digest(self):
+        private_path = REPO / "code-rules-tools/private/food-release-ed25519.txt"
+        if not private_path.exists():
+            self.skipTest("Local-only Food release private key is unavailable")
+
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
         import hashlib
 
-        private_path = REPO / "code-rules-tools/private/food-release-ed25519.txt"
         public_path = REPO / "ecosystem/oxwaldfood-release-ed25519.b64"
         private_pem = base64.b64decode(private_path.read_text("ascii").strip(), validate=True)
         private = serialization.load_pem_private_key(private_pem, password=None)

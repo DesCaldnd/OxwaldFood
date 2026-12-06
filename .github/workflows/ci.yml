@@ -22,7 +22,7 @@ jobs:
           github.triggering_actor == 'DesCaldnd' &&
           (github.event_name != 'pull_request' ||
             github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: oxwald-k3s
+    runs-on: oxwaldfood-public-k3s
     timeout-minutes: 30
     defaults:
       run:
@@ -30,6 +30,7 @@ jobs:
         working-directory: server
     steps:
       - name: Confirm isolated owner runner
+        working-directory: .
         run: |
           test "$RUNNER_OS" = Linux
           test "$RUNNER_ENVIRONMENT" = self-hosted
@@ -37,11 +38,16 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-      - uses: actions/setup-go@4b73464bb391d4059cc26bafc5d258a2c19043a2 # v6.2.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
-      - run: go test -race ./...
+      - name: Run Go race tests with CGo
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          command -v gcc
+          go test -race ./...
 
   mobile:
     name: Flutter analyze and test
@@ -51,7 +57,7 @@ jobs:
           github.triggering_actor == 'DesCaldnd' &&
           (github.event_name != 'pull_request' ||
             github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: oxwald-k3s
+    runs-on: oxwaldfood-public-k3s
     timeout-minutes: 45
     defaults:
       run:
@@ -59,6 +65,7 @@ jobs:
         working-directory: mobile
     steps:
       - name: Confirm isolated owner runner
+        working-directory: .
         run: |
           test "$RUNNER_OS" = Linux
           test "$RUNNER_ENVIRONMENT" = self-hosted
@@ -69,6 +76,7 @@ jobs:
       - uses: ./.github/actions/flutter-toolchain
       - name: Check release tools
         run: |
+          python -m pip install --disable-pip-version-check --no-input cryptography==51.0.1
           python -B -m unittest discover -s ../tools/tests -p 'test_*.py'
           flutter test --no-pub ../tools/release_tool_test.dart
       - name: Analyze application
