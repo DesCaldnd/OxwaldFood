@@ -20,6 +20,7 @@ import 'package:oxwaldfood/ecosystem/food_updates.dart';
 import 'package:oxwaldfood/ui/screens/home_shell.dart';
 
 import 'support/fake_food_account.dart';
+import 'support/golden_path.dart';
 import 'support/ui_test_repository.dart';
 
 ThemeData updateTestTheme() {
@@ -108,7 +109,7 @@ void main() {
     expect(find.text('Обновить'), findsOneWidget);
     await expectLater(
       find.byType(MaterialApp),
-      matchesGoldenFile('goldens/account_update_compact_390x844.png'),
+      matchesGoldenFile(goldenPath('account_update_compact_390x844')),
     );
 
     fixture.installBarrier = Completer<FoodInstallResult>();

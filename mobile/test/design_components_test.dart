@@ -5,6 +5,8 @@ import 'package:oxwald_design/oxwald_design.dart' as design;
 
 import 'package:oxwaldfood/core/theme/oxwald_theme.dart';
 
+import 'support/golden_path.dart';
+
 void main() {
   test('compatibility theme keeps Food colors and uses the food accent', () {
     final appTheme = OxwaldTheme.darkTheme();
@@ -78,7 +80,7 @@ void main() {
       expect(tester.takeException(), isNull);
       await expectLater(
         find.byType(flutter.MaterialApp),
-        matchesGoldenFile('goldens/components_${size.width.toInt()}.png'),
+        matchesGoldenFile(goldenPath('components_${size.width.toInt()}')),
       );
     });
   }

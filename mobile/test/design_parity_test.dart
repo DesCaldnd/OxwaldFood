@@ -13,6 +13,7 @@ import 'package:oxwaldfood/ui/screens/auth_screen.dart';
 import 'package:oxwaldfood/ui/screens/home_shell.dart';
 
 import 'support/fake_food_account.dart';
+import 'support/golden_path.dart';
 import 'support/ui_test_repository.dart';
 
 void main() {
@@ -95,7 +96,7 @@ void main() {
   Future<void> expectGolden(String name) async {
     await expectLater(
       find.byType(MaterialApp),
-      matchesGoldenFile('goldens/$name.png'),
+      matchesGoldenFile(goldenPath(name)),
     );
   }
 
