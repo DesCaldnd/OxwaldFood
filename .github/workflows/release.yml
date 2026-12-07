@@ -159,7 +159,7 @@ jobs:
           java tools/AndroidReleaseSignature.java sign "$FOOD_ED25519_PRIVATE_KEY_PATH" "$dist/OxwaldFood-android.apk" "$dist/OxwaldFood-android.apk.sig"
           (cd "$dist" && sha256sum OxwaldFood-android.apk > SHA256SUMS)
           printf '%s\n' "$SOURCE_COMMIT" > "$dist/SOURCE_COMMIT"
-          dart run tools/release.dart verify "$dist"
+          dart --packages=mobile/.dart_tool/package_config.json run tools/release.dart verify "$dist"
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: food-reviewed-release
@@ -219,7 +219,7 @@ jobs:
           test "$version" = "${{ inputs.release_version }}" && test "$build" = "${{ inputs.build_number }}"
           test "$(< "$RUNNER_TEMP/food-release/SOURCE_COMMIT")" = "${{ inputs.source_commit }}"
           python -B tools/publish_github_release.py verify-apk "$RUNNER_TEMP/food-release/OxwaldFood-android.apk" "${{ inputs.release_version }}" "${{ inputs.build_number }}"
-          dart run tools/release.dart verify "$RUNNER_TEMP/food-release"
+          dart --packages=mobile/.dart_tool/package_config.json run tools/release.dart verify "$RUNNER_TEMP/food-release"
       - name: Verify GitHub OIDC access before GitHub publication
         run: bash tools/release_android.sh preflight "$RUNNER_TEMP/food-release"
       - name: Publish immutable GitHub release assets and verify public downloads
