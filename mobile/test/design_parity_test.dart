@@ -32,6 +32,7 @@ void main() {
   });
 
   Future<FoodRepository> createRepository() async {
+    final goldenNow = DateTime(2026, 12, 6);
     final account = FakeFoodAccount(online: false)
       ..setProfile(displayName: 'Oxwald User', email: 'food@example.test')
       ..setFamilies(const [FoodFamily(id: 'family-1', name: 'Наша семья')]);
@@ -42,7 +43,7 @@ void main() {
     await repo.addUnit(
       product: product,
       storageZone: StorageZoneType.fridge,
-      sealedExpiresAt: DateTime.now().add(const Duration(days: 3)),
+      sealedExpiresAt: goldenNow.add(const Duration(days: 3)),
       weightGrams: 500,
       quantityLabel: '500 г',
     );
