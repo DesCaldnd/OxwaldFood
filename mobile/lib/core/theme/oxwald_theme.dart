@@ -1,5 +1,6 @@
 // OxwaldDesign is implemented against Flutter Material, unlike material_ui.
 // ignore: deprecated_member_use
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart' as flutter;
 import 'package:material_ui/material_ui.dart';
 import 'package:oxwald_design/oxwald_design.dart' as design;
@@ -36,7 +37,7 @@ class OxwaldColors {
   }
 
   static String formatRemainingRu(DateTime expiresAt, {DateTime? now}) {
-    final current = now ?? DateTime.now();
+    final current = now ?? clock.now();
     final diff = expiresAt.difference(current);
     if (diff.isNegative) {
       final overdueDays = diff.inDays.abs();

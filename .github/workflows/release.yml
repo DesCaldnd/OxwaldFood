@@ -61,8 +61,6 @@ jobs:
           FOOD_KEY_ALIAS: ${{ secrets.FOOD_RELEASE_KEY_ALIAS }}
           FOOD_KEY_PASSWORD: ${{ secrets.FOOD_RELEASE_KEY_PASSWORD }}
           FOOD_ED25519_PRIVATE_KEY_BASE64: ${{ secrets.FOOD_RELEASE_ED25519_PRIVATE_KEY_BASE64 }}
-          FOOD_GITHUB_RELEASE_TOKEN: ${{ secrets.FOOD_GITHUB_RELEASE_TOKEN }}
-          OXWALD_PASS_RELEASE_TOKEN: ${{ secrets.OXWALD_PASS_RELEASE_TOKEN }}
         run: |
           test "$RUNNER_OS" = Linux && test "$RUNNER_ENVIRONMENT" = self-hosted && test -n "$RUNNER_NAME"
           [[ "$CONFIRM" == RELEASE ]]
@@ -76,9 +74,6 @@ jobs:
           done
           if [[ "$RELEASE_MODE" == publish ]]; then
             [[ "$RELEASE_ENABLED" == true ]] || { echo 'Set OXWALD_RELEASE_ENABLED=true to authorize publication.' >&2; exit 1; }
-            for name in FOOD_GITHUB_RELEASE_TOKEN OXWALD_PASS_RELEASE_TOKEN; do
-              [[ -n "${!name}" ]] || missing+=("$name")
-            done
           fi
           if (( ${#missing[@]} )); then
             printf 'Missing required signing/release secrets: %s\n' "${missing[*]}" >&2
@@ -172,18 +167,64 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-      - name: Check app-specific OxwaldPass release access before GitHub publication
-        if: inputs.release_mode == 'publish'
+
+  publish:
+    name: Publish reviewed release through GitHub OIDC
+    needs: release
+    if: >-
+      ${{ !cancelled() && needs.release.result == 'success' &&
+          inputs.release_mode == 'publish' &&
+          github.repository == 'DesCaldnd/OxwaldFood' &&
+          !github.event.repository.private &&
+          github.ref == 'refs/heads/main' &&
+          github.actor == 'DesCaldnd' &&
+          github.triggering_actor == 'DesCaldnd' }}
+    runs-on: oxwaldfood-public-k3s
+    environment: android-release
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the exact reviewed public source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: DesCaldnd/OxwaldFood
+          ref: ${{ inputs.source_commit }}
+          persist-credentials: false
+      - name: Restore and revalidate the signed release bundle
         env:
-          OXWALD_PASS_RELEASE_TOKEN: ${{ secrets.OXWALD_PASS_RELEASE_TOKEN }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          ANDROID_CERT: ${{ vars.OXWALDFOOD_ANDROID_CERT_SHA256 }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          git fetch --no-tags origin refs/heads/main
+          test "$(git rev-parse FETCH_HEAD)" = "$SOURCE_COMMIT"
+          [[ "$ANDROID_CERT" =~ ^[0-9a-f]{64}$ ]]
+          printf 'OXWALDFOOD_ANDROID_CERT_SHA256=%s\n' "$ANDROID_CERT" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: food-reviewed-release
+          path: ${{ runner.temp }}/food-release
+      - uses: ./.github/actions/flutter-toolchain
+      - name: Verify the restored source, version and signature
+        run: |
+          release=$(python -B tools/publish_github_release.py version)
+          read -r version build <<< "$release"
+          test "$version" = "${{ inputs.release_version }}" && test "$build" = "${{ inputs.build_number }}"
+          test "$(< "$RUNNER_TEMP/food-release/SOURCE_COMMIT")" = "${{ inputs.source_commit }}"
+          python -B tools/publish_github_release.py verify-apk "$RUNNER_TEMP/food-release/OxwaldFood-android.apk" "${{ inputs.release_version }}" "${{ inputs.build_number }}"
+          dart run tools/release.dart verify "$RUNNER_TEMP/food-release"
+      - name: Verify GitHub OIDC access before GitHub publication
         run: bash tools/release_android.sh preflight "$RUNNER_TEMP/food-release"
       - name: Publish immutable GitHub release assets and verify public downloads
-        if: inputs.release_mode == 'publish'
         env:
-          GH_TOKEN: ${{ secrets.FOOD_GITHUB_RELEASE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: python -B tools/publish_github_release.py publish "$RUNNER_TEMP/food-release"
-      - name: Publish to AppsService and verify exact readback
-        if: inputs.release_mode == 'publish'
-        env:
-          OXWALD_PASS_RELEASE_TOKEN: ${{ secrets.OXWALD_PASS_RELEASE_TOKEN }}
+      - name: Publish through OxwaldPass GitHub OIDC and verify exact readback
         run: bash tools/release_android.sh publish "$RUNNER_TEMP/food-release"

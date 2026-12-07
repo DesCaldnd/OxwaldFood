@@ -1,9 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fixnum/fixnum.dart';
-import 'package:grpc/grpc.dart';
 import 'package:oxwald_proto/oxwald_proto.dart';
 
 import 'release.dart';
@@ -69,118 +68,178 @@ void main() {
     await expectLater(verifyRelease(directory), throwsFormatException);
   });
 
-  group('AppsService PublishRelease exact idempotent readback', () {
-    late _ReleaseService service;
-    late AppsServiceClient client;
-    late AppRelease release;
+  test('requires the exact reviewed main source claims', () async {
+    const commit = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    await File.fromUri(directory.uri.resolve('SOURCE_COMMIT'))
+        .writeAsString('$commit\n');
+    final environment = {
+      'GITHUB_REPOSITORY': 'DesCaldnd/OxwaldFood',
+      'GITHUB_REF': 'refs/heads/main',
+      'GITHUB_SHA': commit,
+    };
+    expect(
+      await approvedSourceSha(directory, environment: environment),
+      commit,
+    );
+    expect(
+      () => approvedSourceSha(
+        directory,
+        environment: {...environment, 'GITHUB_REF': 'refs/heads/feature'},
+      ),
+      throwsFormatException,
+    );
+  });
+
+  group('GitHub OIDC OxwaldPass publication', () {
+    const commit = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    late HttpServer server;
+    late GitHubOidcPublisher publisher;
+    late List<_ObservedRequest> requests;
+    late int passStatus;
+    late String? readbackChange;
 
     setUp(() async {
-      service = _ReleaseService();
-      final server = Server.create(services: [service]);
-      await server.serve(address: InternetAddress.loopbackIPv4, port: 0);
-      addTearDown(server.shutdown);
-      final channel = ClientChannel(
-        '127.0.0.1',
-        port: server.port!,
-        options: const ChannelOptions(
-          credentials: ChannelCredentials.insecure(),
+      requests = [];
+      passStatus = 200;
+      readbackChange = null;
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        final body = await utf8.decoder.bind(request).join();
+        requests.add(_ObservedRequest(request, body));
+        if (request.uri.path == '/oidc') {
+          request.response
+            ..statusCode = 200
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({'value': 'oidc-secret-marker'}));
+        } else if (passStatus != 200) {
+          request.response
+            ..statusCode = passStatus
+            ..write('oidc-secret-marker github-request-secret');
+        } else if (request.uri.path.endsWith('/verify')) {
+          request.response.statusCode = 204;
+        } else {
+          final readback = Map<String, Object?>.from(
+            jsonDecode(body) as Map<String, Object?>,
+          );
+          if (readbackChange != null) readback[readbackChange!] = 'different';
+          request.response
+            ..statusCode = 200
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode(readback));
+        }
+        await request.response.close();
+      });
+      publisher = GitHubOidcPublisher(
+        environment: {
+          'ACTIONS_ID_TOKEN_REQUEST_URL':
+              'http://127.0.0.1:${server.port}/oidc?api-version=2.0',
+          'ACTIONS_ID_TOKEN_REQUEST_TOKEN': 'github-request-secret',
+        },
+        endpoint: Uri.parse(
+          'http://127.0.0.1:${server.port}/pass/releases/oxwald.food',
         ),
       );
-      addTearDown(channel.shutdown);
-      client = AppsServiceClient(channel);
-      release = await verifiedMetadata(
+    });
+
+    test('verifies audience, bearer authorization and sourceSha', () async {
+      await publisher.verify(commit);
+      expect(requests, hasLength(2));
+      expect(
+        requests[0].uri.queryParameters['audience'],
+        'https://oxwald.ru/pass/releases/oxwald.food',
+      );
+      expect(requests[0].authorization, 'Bearer github-request-secret');
+      expect(requests[1].authorization, 'Bearer oidc-secret-marker');
+      expect(requests[1].uri.path, '/pass/releases/oxwald.food/verify');
+      expect(jsonDecode(requests[1].body), {'sourceSha': commit});
+    });
+
+    test(
+      'publishes the exact signed JSON and accepts exact readback',
+      () async {
+        final release = await verifiedMetadata(
+          directory,
+          version: '1.2.1',
+          buildNumber: 4,
+          downloadUrl: Uri.parse(foodReleaseUrl('1.2.1')),
+          signatureVerifier: checkFixtureSignature,
+        );
+        await publisher.publish(release, commit);
+        final payload = jsonDecode(requests[1].body) as Map<String, Object?>;
+        expect(payload, {
+          'sourceSha': commit,
+          'version': '1.2.1',
+          'buildNumber': 4,
+          'platform': 'ANDROID',
+          'downloadUrl': foodReleaseUrl('1.2.1'),
+          'sha256': digest.toString(),
+          'signatureEd25519': base64Encode(List.filled(64, 7)),
+          'changelog': 'OxwaldFood v1.2.1',
+        });
+        expect(requests[1].authorization, 'Bearer oidc-secret-marker');
+      },
+    );
+
+    test('rejects a changed server readback', () async {
+      readbackChange = 'sha256';
+      final release = await verifiedMetadata(
         directory,
         version: '1.2.1',
         buildNumber: 4,
         downloadUrl: Uri.parse(foodReleaseUrl('1.2.1')),
         signatureVerifier: checkFixtureSignature,
       );
-    });
-
-    test('publishes once and accepts exact existing metadata', () async {
-      expect(await checkPublishAccess(client, release), isFalse);
-      await publishRelease(client, release);
-      await publishRelease(client, release);
-      expect(await checkPublishAccess(client, release), isTrue);
-      expect(service.requestedBuilds, [3, 3, 3, 3]);
-      expect(service.publishCalls, 2);
-      expect(service.published!.signatureEd25519, List.filled(64, 7));
-    });
-
-    test('rejects conflicting metadata without accepting readback', () async {
-      service.published = release;
-      await publishRelease(client, release);
-      service.published = AppRelease.fromBuffer(release.writeToBuffer())
-        ..buildNumber = Int64(5);
-      await expectLater(publishRelease(client, release), throwsFormatException);
       await expectLater(
-        checkPublishAccess(client, release),
-        throwsFormatException,
+        publisher.publish(release, commit),
+        throwsA(
+          isA<OidcReleaseException>().having(
+            (error) => error.message,
+            'message',
+            contains('differs'),
+          ),
+        ),
       );
     });
 
-    test('requires the full Food manifest before publishing', () async {
-      service.manifest.uriScheme = '';
-      await expectLater(
-        checkPublishAccess(client, release),
-        throwsFormatException,
+    test('sanitizes HTTP errors and never leaks either token', () async {
+      passStatus = 403;
+      String? message;
+      try {
+        await publisher.verify(commit);
+      } on OidcReleaseException catch (error) {
+        message = error.message;
+      }
+      expect(message, contains('HTTP 403'));
+      expect(message, isNot(contains('oidc-secret-marker')));
+      expect(message, isNot(contains('github-request-secret')));
+    });
+
+    test('fails closed when GitHub OIDC credentials are absent', () async {
+      final missing = GitHubOidcPublisher(
+        environment: const {},
+        endpoint: Uri.parse(passReleaseEndpoint),
       );
-      expect(service.requestedBuilds, isEmpty);
-      expect(service.published, isNull);
+      await expectLater(
+        missing.verify(commit),
+        throwsA(
+          isA<OidcReleaseException>().having(
+            (error) => error.message,
+            'message',
+            contains('id-token: write'),
+          ),
+        ),
+      );
+      expect(requests, isEmpty);
     });
   });
 }
 
-class _ReleaseService extends AppsServiceBase {
-  final manifest = AppManifest(
-    appId: foodAppId,
-    tier: AppTier.APP_TIER_ECOSYSTEM,
-    platforms: [DevicePlatform.DEVICE_PLATFORM_ANDROID],
-    androidPackage: foodAndroidPackage,
-    uriScheme: foodUriScheme,
-  );
-  final requestedBuilds = <int>[];
-  AppRelease? published;
-  int publishCalls = 0;
-
-  @override
-  Future<ListAppsResponse> listApps(
-    ServiceCall call,
-    ListAppsRequest request,
-  ) async => throw const GrpcError.unimplemented();
-
-  @override
-  Future<GetAppManifestResponse> getAppManifest(
-    ServiceCall call,
-    GetAppManifestRequest request,
-  ) async => GetAppManifestResponse(manifest: manifest);
-
-  @override
-  Future<CheckUpdatesResponse> checkUpdates(
-    ServiceCall call,
-    CheckUpdatesRequest request,
-  ) async {
-    final installed = request.installed.single;
-    expect(installed.appId, foodAppId);
-    expect(installed.platform, DevicePlatform.DEVICE_PLATFORM_ANDROID);
-    requestedBuilds.add(installed.currentBuildNumber.toInt());
-    final update = published;
-    return CheckUpdatesResponse(
-      availableUpdates: [
-        if (update != null && update.buildNumber > installed.currentBuildNumber)
-          update,
-      ],
-    );
-  }
-
-  @override
-  Future<PublishReleaseResponse> publishRelease(
-    ServiceCall call,
-    PublishReleaseRequest request,
-  ) async {
-    publishCalls++;
-    if (published != null) throw const GrpcError.alreadyExists();
-    published = request.release;
-    return PublishReleaseResponse(release: published);
-  }
+class _ObservedRequest {
+  _ObservedRequest(HttpRequest request, this.body)
+    : uri = request.uri,
+      authorization = request.headers.value(HttpHeaders.authorizationHeader);
+  final Uri uri;
+  final String body;
+  final String? authorization;
 }

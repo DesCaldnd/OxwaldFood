@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:oxwald_design/oxwald_design.dart' as design;
 
@@ -31,7 +32,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
       child: AnimatedBuilder(
         animation: widget.repo,
         builder: (context, _) {
-          final now = DateTime.now();
+          final now = clock.now();
           final allStacks = widget.repo.allStacks;
 
           final zoneStacks = _selectedZone == null
@@ -208,7 +209,7 @@ class _ProductStackCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
+    final now = clock.now();
     final remaining = stack.earliestExpiry.difference(now);
     final statusColor = OxwaldColors.expiryColor(
       remaining,

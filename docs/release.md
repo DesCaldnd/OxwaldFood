@@ -23,8 +23,7 @@ Release запускается только вручную с `refs/heads/main` 
 | `FOOD_RELEASE_KEY_ALIAS` | secret | Alias Android release key |
 | `FOOD_RELEASE_KEY_PASSWORD` | secret | Пароль Android key |
 | `FOOD_RELEASE_ED25519_PRIVATE_KEY_BASE64` | secret | Закрытый Ed25519 key в PKCS#8 PEM, закодированный base64 |
-| `FOOD_GITHUB_RELEASE_TOKEN` | secret | Fine-grained token с `Contents: write` только для `DesCaldnd/OxwaldFood` |
-| `OXWALD_PASS_RELEASE_TOKEN` | secret | Короткоживущий app-specific owner token с audience `oxwald.food` и правом `AppsService.PublishRelease` |
+Для GitHub Releases и OxwaldPass не нужны PAT, app-specific owner token или refresh token. Package job имеет только `contents: read` и не получает `id-token`. Отдельный publish job использует встроенный `GITHUB_TOKEN` с `contents: write` и GitHub OIDC с `id-token: write`. Существующие legacy secrets больше не читаются workflow; удалять их отдельно не требуется.
 
 Release trust anchor создан локально. `ecosystem/oxwaldfood-release-ed25519.b64` содержит стандартный base64 ровно **32 raw bytes** нового публичного Ed25519-ключа. Его private key в формате base64 от PKCS#8 PEM находится только в ignored-пути `code-rules-tools/private/food-release-ed25519.txt`; файл и каталог ограничены ACL текущего владельца. Не печатайте содержимое и не передавайте его через команды, логи или сторонние сервисы.
 
@@ -56,7 +55,26 @@ https://github.com/DesCaldnd/OxwaldFood/releases/download/v{version}/OxwaldFood-
 
 ## OxwaldPass
 
-`tools/release.dart` передаёт в `AppsService.PublishRelease` app ID `oxwald.food`, Android platform, version/build, canonical URL, SHA-256 hex и 64-byte `signature_ed25519`. До GitHub publication выполняется preflight: манифест должен иметь tier ECOSYSTEM, пакет `ru.oxwald.food`, URI scheme `oxwald-food` и Android platform. После RPC выполняется `CheckUpdates` от предыдущего build number и точное сравнение всех полей, включая подпись. `AlreadyExists` принимается только после такого же точного readback; конфликт является ошибкой.
+`tools/release.dart` использует GitHub Actions OIDC по контракту OxwaldPass `v0.1.12`. Перед GitHub publication выполняется `POST https://oxwald.ru/pass/releases/oxwald.food/verify` с единственным полем `sourceSha`. После проверки публичных GitHub assets выполняется `POST https://oxwald.ru/pass/releases/oxwald.food` с полями `sourceSha`, `version`, `buildNumber`, `platform=ANDROID`, `downloadUrl`, `sha256`, `signatureEd25519` и `changelog`. Audience OIDC token: `https://oxwald.ru/pass/releases/oxwald.food`. Token запрашивается заново для каждого вызова через `ACTIONS_ID_TOKEN_REQUEST_*`; bearer token и response body не логируются и не записываются на диск. Возвращённая сервером release record должна точно совпасть с подписанным запросом. Package mode не выполняет OIDC или Pass publication.
+
+Production требует однократного добавления следующей записи в существующий `GITHUB_RELEASE_PUBLISHERS_JSON` OxwaldPass. Это подготовленный payload, а не выполненное изменение production:
+
+```json
+"oxwald.food": {
+  "repository": "DesCaldnd/OxwaldFood",
+  "repository_id": "1482179108",
+  "owner_id": "77827817",
+  "branch": "main",
+  "environment": "android-release",
+  "workflow": ".github/workflows/release.yml",
+  "runner": "self-hosted",
+  "assets": {
+    "ANDROID": "OxwaldFood-android.apk"
+  }
+}
+```
+
+Runner указан `self-hosted`, потому что publish job запускается на `oxwaldfood-public-k3s`. OxwaldPass проверит repository/owner numeric IDs, environment, workflow и commit, `refs/heads/main`, actor, runner_environment и audience. Не объединяйте этот фрагмент с production config без сохранения существующих publisher entries.
 
 ### Регистрация приложения
 
@@ -81,4 +99,4 @@ python -B tools/oxwaldpass_registration.py --apply
 bash scripts/test_release_tools.sh
 ```
 
-Временные ключи и dry-run output создаются только под `code-rules-tools/` и удаляются после тестов; `registration-dry-run.json` содержит лишь публичный manifest. Java integration test генерирует одноразовую Ed25519 пару, подписывает fixture APK, проверяет round trip и отклонение tampered APK. Python тесты используют fake Android/GitHub/Pass boundaries; Dart тесты поднимают только loopback fake `AppsService`. Удалённая публикация и реальные секреты не нужны.
+Временные ключи и dry-run output создаются только под `code-rules-tools/` и удаляются после тестов; `registration-dry-run.json` содержит лишь публичный manifest. Java integration test генерирует одноразовую Ed25519 пару, подписывает fixture APK, проверяет round trip и отклонение tampered APK. Python тесты используют fake Android/GitHub/Pass boundaries; Dart тесты поднимают только loopback fake GitHub OIDC и OxwaldPass release endpoints. Удалённая публикация и реальные секреты не нужны.
