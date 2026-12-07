@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:oxwald_design/oxwald_design.dart' as design;
 
@@ -24,7 +25,7 @@ class _ExpiryTimelineState extends State<ExpiryTimeline> {
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
+    final now = clock.now();
     final cutoff = now.add(Duration(days: _selectedHorizonDays));
     final visible = widget.stacks
         .where((s) => s.earliestExpiry.isBefore(cutoff))

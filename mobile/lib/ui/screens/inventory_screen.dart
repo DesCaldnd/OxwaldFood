@@ -32,7 +32,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
       child: AnimatedBuilder(
         animation: widget.repo,
         builder: (context, _) {
-          final now = DateTime.now();
+          final now = clock.now();
           final allStacks = widget.repo.allStacks;
 
           final zoneStacks = _selectedZone == null
