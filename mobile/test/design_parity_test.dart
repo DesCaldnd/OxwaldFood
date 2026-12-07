@@ -18,7 +18,7 @@ import 'support/golden_path.dart';
 import 'support/ui_test_repository.dart';
 
 void main() {
-  final goldenNow = DateTime(2026, 12, 6);
+  final goldenNow = DateTime(2026, 12, 6, 1, 43, 38);
 
   void testGoldenWidgets(String description, WidgetTesterCallback body) {
     testWidgets(
