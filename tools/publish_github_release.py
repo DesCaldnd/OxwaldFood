@@ -103,7 +103,10 @@ def verify_artifact(dist, version, build):
     if (dist / "SOURCE_COMMIT").read_text(encoding="ascii").strip() != commit:
         raise ValueError("Release artifact must have been built from the checked-out commit.")
     verify_apk(dist / APK, version, build)
-    command(dart_executable(), "run", "tools/release.dart", "verify", str(dist))
+    command(
+        dart_executable(), "--packages=mobile/.dart_tool/package_config.json",
+        "run", "tools/release.dart", "verify", str(dist),
+    )
     return commit
 
 

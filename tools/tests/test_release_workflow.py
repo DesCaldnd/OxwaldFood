@@ -5,9 +5,20 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
 RELEASE_TOOL = (ROOT / "tools/release.dart").read_text(encoding="utf-8")
+RELEASE_SCRIPT = (ROOT / "tools/release_android.sh").read_text(encoding="utf-8")
+DART_RELEASE = "dart --packages=mobile/.dart_tool/package_config.json run tools/release.dart"
 
 
 class ReleaseWorkflowTests(unittest.TestCase):
+    def test_all_direct_dart_entrypoints_use_mobile_package_config(self):
+        self.assertEqual(WORKFLOW.count(DART_RELEASE + " verify"), 2)
+        self.assertNotIn("dart run tools/release.dart", WORKFLOW)
+        self.assertIn(
+            DART_RELEASE + ' "$stage" "$dist" "$version" "$build" "$url"',
+            RELEASE_SCRIPT,
+        )
+        self.assertNotIn("dart run tools/release.dart", RELEASE_SCRIPT)
+
     def test_package_has_no_publish_or_oidc_permissions(self):
         package = WORKFLOW.split("\n  publish:\n", 1)[0]
         self.assertIn("permissions:\n  contents: read", package)

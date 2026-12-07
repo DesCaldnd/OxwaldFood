@@ -12,4 +12,4 @@ release=$(python -B tools/publish_github_release.py version)
 read -r version build <<< "$release"
 url="https://github.com/DesCaldnd/OxwaldFood/releases/download/v$version/OxwaldFood-android.apk"
 
-dart run tools/release.dart "$stage" "$dist" "$version" "$build" "$url"
+dart --packages=mobile/.dart_tool/package_config.json run tools/release.dart "$stage" "$dist" "$version" "$build" "$url"

@@ -44,6 +44,32 @@ class VersionTests(unittest.TestCase):
         self.assertEqual(payload["manifest_json"]["uriScheme"], "oxwald-food")
 
 
+class ArtifactVerificationTests(unittest.TestCase):
+    def test_dart_verifier_uses_mobile_package_config(self):
+        commit = "a" * 40
+        calls = []
+
+        def command(*args):
+            calls.append(args)
+            return commit if args[:2] == ("git", "rev-parse") else ""
+
+        with tempfile.TemporaryDirectory(dir=TEMP_ROOT) as temporary:
+            dist = Path(temporary)
+            (dist / "SOURCE_COMMIT").write_text(commit + "\n", encoding="ascii")
+            with mock.patch.object(release, "verify_apk"), \
+                    mock.patch.object(release, "dart_executable", return_value="dart"), \
+                    mock.patch.object(release, "command", command):
+                self.assertEqual(release.verify_artifact(dist, "1.2.3", "42"), commit)
+
+        self.assertEqual(calls, [
+            ("git", "rev-parse", "--verify", "HEAD"),
+            (
+                "dart", "--packages=mobile/.dart_tool/package_config.json",
+                "run", "tools/release.dart", "verify", str(dist),
+            ),
+        ])
+
+
 class ApkVerificationTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(dir=TEMP_ROOT)
