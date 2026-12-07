@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +18,15 @@ import 'support/golden_path.dart';
 import 'support/ui_test_repository.dart';
 
 void main() {
+  final goldenNow = DateTime(2026, 12, 6);
+
+  void testGoldenWidgets(String description, WidgetTesterCallback body) {
+    testWidgets(
+      description,
+      (tester) => withClock(Clock.fixed(goldenNow), () => body(tester)),
+    );
+  }
+
   Future<ByteData> loadFont(String path) async {
     final bytes = await File(path).readAsBytes();
     return ByteData.view(bytes.buffer);
@@ -32,7 +42,6 @@ void main() {
   });
 
   Future<FoodRepository> createRepository() async {
-    final goldenNow = DateTime(2026, 12, 6);
     final account = FakeFoodAccount(online: false)
       ..setProfile(displayName: 'Oxwald User', email: 'food@example.test')
       ..setFamilies(const [FoodFamily(id: 'family-1', name: 'Наша семья')]);
@@ -101,7 +110,7 @@ void main() {
     );
   }
 
-  testWidgets('auth OxwaldPass compact 390x844', (tester) async {
+  testGoldenWidgets('auth OxwaldPass compact 390x844', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.reset);
@@ -121,13 +130,15 @@ void main() {
     await expectGolden('auth_compact_390x844');
   });
 
-  testWidgets('baseline inventory compact 390x844', (tester) async {
+  testGoldenWidgets('baseline inventory compact 390x844', (tester) async {
     await pumpHome(tester);
     expect(tester.takeException(), isNull);
     await expectGolden('inventory_compact_390x844');
   });
 
-  testWidgets('baseline weighted catalog compact 390x844', (tester) async {
+  testGoldenWidgets('baseline weighted catalog compact 390x844', (
+    tester,
+  ) async {
     await pumpHome(tester);
     await tester.tap(find.text('Весовые'));
     await tester.pumpAndSettle();
@@ -135,7 +146,7 @@ void main() {
     await expectGolden('weighted_compact_390x844');
   });
 
-  testWidgets('baseline shopping compact 390x844', (tester) async {
+  testGoldenWidgets('baseline shopping compact 390x844', (tester) async {
     await pumpHome(tester);
     await tester.tap(find.text('Покупки'));
     await tester.pumpAndSettle();
@@ -143,7 +154,7 @@ void main() {
     await expectGolden('shopping_compact_390x844');
   });
 
-  testWidgets('baseline product details compact 390x844', (tester) async {
+  testGoldenWidgets('baseline product details compact 390x844', (tester) async {
     await pumpHome(tester);
     final product = find.text('Куриное филе (весовое) (Охлаждённое)').first;
     await tester.ensureVisible(product);
@@ -160,7 +171,7 @@ void main() {
     await expectGolden('product_details_compact_390x844');
   });
 
-  testWidgets('account compact 390x844', (tester) async {
+  testGoldenWidgets('account compact 390x844', (tester) async {
     await pumpHome(tester);
     await tester.tap(find.text('Аккаунт'));
     await tester.pumpAndSettle();
@@ -169,13 +180,13 @@ void main() {
     await expectGolden('account_compact_390x844');
   });
 
-  testWidgets('baseline inventory narrow 360x800', (tester) async {
+  testGoldenWidgets('baseline inventory narrow 360x800', (tester) async {
     await pumpHome(tester, size: const Size(360, 800));
     expect(tester.takeException(), isNull);
     await expectGolden('inventory_narrow_360x800');
   });
 
-  testWidgets('baseline product details narrow with larger text', (
+  testGoldenWidgets('baseline product details narrow with larger text', (
     tester,
   ) async {
     await pumpHome(tester, size: const Size(360, 800), textScale: 1.15);
@@ -194,7 +205,7 @@ void main() {
     await expectGolden('product_details_narrow_text_360x800');
   });
 
-  testWidgets('account narrow with larger text', (tester) async {
+  testGoldenWidgets('account narrow with larger text', (tester) async {
     await pumpHome(tester, size: const Size(360, 800), textScale: 1.15);
     await tester.tap(find.text('Аккаунт'));
     await tester.pumpAndSettle();

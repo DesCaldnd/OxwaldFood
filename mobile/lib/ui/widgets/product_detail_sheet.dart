@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:oxwald_design/oxwald_design.dart' as design;
 
@@ -436,7 +437,7 @@ class _UnitTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
+    final now = clock.now();
     final remaining = unit.effectiveExpiresAt.difference(now);
     final color = OxwaldColors.expiryColor(remaining, isOpened: unit.isOpened);
 
