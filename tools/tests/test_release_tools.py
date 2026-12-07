@@ -213,7 +213,7 @@ class JavaSignatureTests(unittest.TestCase):
 
 
 class GithubPublicationTests(unittest.TestCase):
-    def test_fresh_publish_and_retry_without_clobber(self):
+    def test_builtin_actions_token_publish_and_retry_without_clobber(self):
         commit = "a" * 40
         state = {"tag": "", "release": "", "assets": set(), "writes": []}
 
@@ -221,6 +221,10 @@ class GithubPublicationTests(unittest.TestCase):
             if args[:2] == ("gh", "api"):
                 path = args[3] if args[2] == "--paginate" else args[2]
                 if path == "repos/DesCaldnd/OxwaldFood":
+                    self.assertEqual(
+                        args,
+                        ("gh", "api", path, "--jq", ".private == false"),
+                    )
                     return "true"
                 if path.endswith("/releases?per_page=100"):
                     return state["release"]
@@ -264,6 +268,26 @@ class GithubPublicationTests(unittest.TestCase):
                 state["writes"] = []
                 release.publish(dist, "1.2.3", "42")
                 self.assertEqual(state["writes"], [])
+
+    def test_private_repository_is_rejected_before_any_mutation(self):
+        calls = []
+
+        def command(*args):
+            calls.append(args)
+            return "false"
+
+        with tempfile.TemporaryDirectory(dir=TEMP_ROOT) as temporary:
+            with mock.patch.object(release, "verify_artifact", return_value="a" * 40), \
+                    mock.patch.object(release, "command", command):
+                with self.assertRaisesRegex(ValueError, "public OxwaldFood repo"):
+                    release.publish(Path(temporary), "1.2.3", "42")
+
+        self.assertEqual(calls, [
+            (
+                "gh", "api", "repos/DesCaldnd/OxwaldFood",
+                "--jq", ".private == false",
+            ),
+        ])
 
 
 if __name__ == "__main__":
