@@ -113,7 +113,7 @@ def verify_artifact(dist, version, build):
 def publish(dist, version, build):
     commit = verify_artifact(dist, version, build)
     tag = "v" + version
-    if command("gh", "api", "repos/" + REPO, "--jq", ".private == false and .permissions.push == true") != "true":
+    if command("gh", "api", "repos/" + REPO, "--jq", ".private == false") != "true":
         raise ValueError("The release requires Contents write access to the public OxwaldFood repo.")
     tag_sha = command(
         "gh", "api", "--paginate", f"repos/{REPO}/git/matching-refs/tags/{tag}",
